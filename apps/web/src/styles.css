@@ -1,16 +1,16 @@
 /* ---------- Identité AZUR & SHELL ---------- */
 :root {
-  --azur: #327370;
-  --azur-dark: #275b59;
-  --azur-deep: #1d4543;
-  --azur-soft: #e6efe6;
-  --shell: #fffbe6;
-  --surface: #fffdf3;
-  --line: #e8e0bf;
-  --ink: #22312f;
-  --muted: #5f6d6a;
-  --gold: #e5a52c;
-  --gold-dark: #cf931f;
+  --azur: #b9552a;
+  --azur-dark: #96421f;
+  --azur-deep: #2a2321;
+  --azur-soft: #fbe9d9;
+  --shell: #fff7ee;
+  --surface: #fffcf8;
+  --line: #ecd9c4;
+  --ink: #2b2220;
+  --muted: #75665f;
+  --gold: #f0a53a;
+  --gold-dark: #d98b1f;
   --whatsapp: #17794a;
   --whatsapp-dark: #12623b;
   --danger: #a43d2a;
@@ -19,7 +19,7 @@
   --warn-soft: #fcefc7;
   --radius: 14px;
   --radius-sm: 9px;
-  --shadow: 0 1px 2px rgb(29 69 67 / 6%), 0 8px 24px rgb(29 69 67 / 7%);
+  --shadow: 0 1px 2px rgb(42 35 33 / 6%), 0 8px 24px rgb(42 35 33 / 7%);
   --serif: 'Fraunces Variable', Georgia, serif;
   --sans: 'Manrope Variable', system-ui, sans-serif;
 }
@@ -116,7 +116,7 @@ legend { font-size: .82rem; font-weight: 700; color: var(--azur-deep); padding: 
 /* ---------- Site public ---------- */
 .topbar { position: sticky; top: 0; z-index: 1000; background: var(--surface); color: var(--ink); border-top: 6px solid var(--azur); border-bottom: 1px solid var(--line); }
 .brand { font: 600 1.35rem var(--serif); color: var(--azur-deep); text-decoration: none; white-space: nowrap; }
-.lang { display: inline-flex; border: 1px solid rgb(255 251 230 / 45%); border-radius: 999px; overflow: hidden; }
+.lang { display: inline-flex; border: 1px solid rgb(255 247 238 / 45%); border-radius: 999px; overflow: hidden; }
 .lang button { border: 0; background: transparent; color: inherit; padding: .3rem .6rem; font: 700 .76rem var(--sans); cursor: pointer; }
 .lang button[aria-pressed='true'] { background: var(--shell); color: var(--azur-deep); }
 .eyebrow { text-transform: uppercase; letter-spacing: .14em; font-size: .75rem; font-weight: 800; margin-bottom: .6rem; }
@@ -140,7 +140,7 @@ legend { font-size: .82rem; font-weight: 700; color: var(--azur-deep); padding: 
 .lines td:last-child { text-align: right; white-space: nowrap; padding-left: .5rem; }
 .total { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
 .total strong { font: 650 1.7rem var(--serif); color: var(--azur); }
-.map { height: 460px; border-radius: var(--radius); border: 1px solid var(--line); z-index: 0; isolation: isolate; }
+.map { height: clamp(420px, 68vh, 640px); border-radius: var(--radius); border: 1px solid var(--line); z-index: 0; isolation: isolate; }
 .legend { display: flex; flex-wrap: wrap; gap: .9rem; font-size: .8rem; margin-top: .5rem; }
 .legend i { display: inline-block; width: 1.4rem; height: 4px; border-radius: 2px; margin-right: .35rem; vertical-align: middle; }
 footer.site { background: var(--azur-deep); color: var(--shell); padding: 2rem 0; margin-top: 2rem; }
@@ -149,7 +149,7 @@ footer.site a { color: var(--shell); }
 /* ---------- Fenêtres modales ---------- */
 dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); padding: 0; width: min(760px, 100% - 1.5rem); max-height: 92vh; box-shadow: 0 20px 60px rgb(0 0 0 / 25%); }
 dialog.narrow { width: min(440px, 100% - 1.5rem); }
-dialog::backdrop { background: rgb(29 69 67 / 55%); }
+dialog::backdrop { background: rgb(42 35 33 / 55%); }
 .dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .9rem 1.25rem; background: var(--azur); color: var(--shell); position: sticky; top: 0; z-index: 2; }
 .dialog-head h2 { color: inherit; margin: 0; font-size: 1.2rem; }
 .dialog-head button { border: 0; background: transparent; color: inherit; font-size: 1.5rem; line-height: 1; cursor: pointer; }
@@ -173,3 +173,8 @@ dialog::backdrop { background: rgb(29 69 67 / 55%); }
   * { transition: none !important; scroll-behavior: auto !important; }
 }
 footer.site .brand { color: var(--shell); }
+
+.map .city-label { display: none; padding: .1rem .4rem; border: 0; border-radius: 6px; background: rgb(255 252 248 / 92%); color: var(--azur-deep); font-weight: 700; font-size: .72rem; box-shadow: 0 1px 4px rgb(0 0 0 / 30%); }
+.map .city-label::before { display: none; }
+.map.labels .city-label { display: block; }
+.map .leaflet-control-layers { border-radius: 10px; }
