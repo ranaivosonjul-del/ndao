@@ -57,6 +57,7 @@ onMounted(() => {
   map = L.map(el.value!, { scrollWheelZoom: false }).setView([-19.5, 46.8], 5);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 18,
+    referrerPolicy: 'strict-origin-when-cross-origin',
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
   }).addTo(map);
   layer = L.layerGroup().addTo(map);

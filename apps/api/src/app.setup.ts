@@ -14,6 +14,8 @@ export function setupApp(app: NestExpressApplication) {
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'cross-origin' },
+      // OpenStreetMap refuse les tuiles (403) si le navigateur n'envoie aucun « Referer ».
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
       contentSecurityPolicy: {
         directives: {
           // Le site n'embarque que ses propres fichiers, plus les tuiles de la carte OpenStreetMap.
