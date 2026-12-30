@@ -4,6 +4,9 @@
  */
 process.env.NODE_ENV = 'test';
 process.env.DB_NAME = 'ndao_voyage_test';
+// Ces tests vident la base : jamais de connexion par adresse complète (Neon, hébergeur), toujours la base locale.
+process.env.DATABASE_URL = '';
+process.env.DATABASE_URL_UNPOOLED = '';
 process.env.UPLOAD_DIR = 'uploads/test';
 process.env.OSRM_URL = '';
 process.env.THROTTLE_DISABLED = '1';

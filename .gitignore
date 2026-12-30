@@ -9,3 +9,4 @@ coverage/
 # Docker : utilisé uniquement en local pour MySQL/Redis, pas en production
 docker-compose.yml
 docker/
+.neon

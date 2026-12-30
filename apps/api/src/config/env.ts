@@ -37,11 +37,16 @@ export const env = {
   },
   get db() {
     return {
+      // Neon (ou tout hébergeur) fournit une adresse de connexion complète :
+      // DATABASE_URL (poolée, pour l'application) et DATABASE_URL_UNPOOLED (directe, pour les migrations).
+      url: process.env.DATABASE_URL,
+      directUrl: process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL,
       host: process.env.DB_HOST ?? '127.0.0.1',
       port: Number(process.env.DB_PORT ?? 5434),
       database: process.env.DB_NAME ?? 'ndao_voyage',
       username: process.env.DB_USER ?? 'ndao',
-      password: required('DB_PASSWORD'),
+      // Le mot de passe n'est exigé que sans adresse de connexion complète.
+      password: process.env.DATABASE_URL ? (process.env.DB_PASSWORD ?? '') : required('DB_PASSWORD'),
       ssl: process.env.DB_SSL === '1',
     };
   },

@@ -76,7 +76,8 @@ invalide ce cache. Si Redis est arrêté, le site continue de fonctionner depuis
 1. **Remplacer les données de démonstration.** Les hôtels et chauffeurs marqués « (démo) », les tarifs
    et les véhicules sont fictifs ; les distances et durées sont indicatives et à vérifier.
 2. Ajouter les photos réelles depuis le back-office.
-3. Définir `NODE_ENV=production`, `CORS_ORIGIN`, `TRUST_PROXY=1` et des secrets propres au serveur.
+3. Base de données : renseigner `DATABASE_URL` (et `DATABASE_URL_UNPOOLED`), par exemple celles de Neon.
+   Définir `NODE_ENV=production`, `CORS_ORIGIN`, `TRUST_PROXY=1` et des secrets propres au serveur.
 4. Servir `apps/web/dist` par un serveur web (Nginx, Caddy…) en HTTPS qui renvoie `index.html` pour les
    routes inconnues et relaie `/api` et `/uploads` vers l'API (`npm run start -w apps/api`).
 5. Sauvegarder la base PostgreSQL et le dossier `apps/api/uploads`.
