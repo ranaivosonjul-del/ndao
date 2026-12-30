@@ -10,3 +10,6 @@ coverage/
 docker-compose.yml
 docker/
 .neon
+
+# Variables de déploiement (secrets)
+deploy.env
