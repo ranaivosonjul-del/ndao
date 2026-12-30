@@ -17,7 +17,7 @@ import { Repository } from 'typeorm';
 import { AdminOnly } from '../auth/auth';
 import { QuoteService, TripDto } from '../booking/quote.service';
 import { ReservationsService } from '../booking/reservations.service';
-import { confirmationMessage, reservationMessage, whatsappLink } from '../booking/whatsapp';
+import { confirmationMessage, refusalMessage, reservationMessage, whatsappLink } from '../booking/whatsapp';
 import { today } from '../common/dates';
 import { ReservationSource, ReservationStatus, ResourceStatus } from '../common/enums';
 import { ListQuery, paginate } from '../common/list';
@@ -41,6 +41,10 @@ class AdminReservationDto extends TripDto {
 
 class UpdateReservationDto extends PartialType(AdminReservationDto, { skipNullProperties: false }) {
   @IsOptional() @IsBoolean() recalculate?: boolean;
+}
+
+class RefuseDto {
+  @IsOptional() @IsIn(['UNAVAILABLE', 'OTHER']) reason?: 'UNAVAILABLE' | 'OTHER';
 }
 
 class ReservationQuery extends ListQuery {
@@ -108,6 +112,12 @@ export class ReservationsController {
     return this.quotes.quote(trip, { publicOnly: false, excludeReservationId: Number(exclude) || 0 });
   }
 
+  /** Doublons et chevauchements, indexés par id de réservation (déclaré avant « :id »). */
+  @Get('alerts')
+  alerts() {
+    return this.service.alerts();
+  }
+
   @Get(':id')
   get(@Param('id', ParseIntPipe) id: number) {
     return this.service.findOne(id);
@@ -121,8 +131,13 @@ export class ReservationsController {
       r.locale === 'en'
         ? `Hello ${r.customerName}, this is Ndao Voyage about your request ${r.reference}.`
         : `Bonjour ${r.customerName}, ici Ndao Voyage au sujet de votre demande ${r.reference}.`;
-    // Une fois la réservation acceptée, le message pré-rempli l'annonce au client.
-    const text = r.status === ReservationStatus.CONFIRMED ? confirmationMessage(r, env.siteUrl) : greeting;
+    // Le message pré-rempli suit l'état : confirmation, refus ou simple bonjour.
+    const text =
+      r.status === ReservationStatus.CONFIRMED
+        ? confirmationMessage(r, env.siteUrl)
+        : r.status === ReservationStatus.CANCELLED
+          ? refusalMessage(r, 'UNAVAILABLE', env.siteUrl)
+          : greeting;
     return { url: whatsappLink(r.customerPhone, text), summary: reservationMessage(r) };
   }
 
@@ -143,6 +158,15 @@ export class ReservationsController {
   @HttpCode(200)
   confirm(@Param('id', ParseIntPipe) id: number) {
     return this.service.confirm(id);
+  }
+
+  /** Refuse la demande (statut « Annulée », dates libérées) et renvoie le message WhatsApp de refus. */
+  @Post(':id/refuse')
+  @HttpCode(200)
+  async refuse(@Param('id', ParseIntPipe) id: number, @Body() dto: RefuseDto) {
+    const reason = dto.reason ?? 'UNAVAILABLE';
+    const reservation = await this.service.refuse(id, reason);
+    return { reservation, url: whatsappLink(reservation.customerPhone, refusalMessage(reservation, reason, env.siteUrl)) };
   }
 
   @Delete(':id')

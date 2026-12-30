@@ -251,7 +251,9 @@ describe('API Ndao Voyage', () => {
   });
 
   it('bloque les dates à la confirmation et les libère à l’annulation', async () => {
-    const other = (await http().post('/api/reservations').send(booking()).expect(201)).body.reference;
+    const other = (
+      await http().post('/api/reservations').send({ ...booking(), customerPhone: '+33 6 22 22 22 22' }).expect(201)
+    ).body.reference;
     const otherId = (await api('get', `/admin/reservations?q=${other}`)).body.items[0].id;
 
     await api('post', `/admin/reservations/${ids.reservation}/confirm`).expect(200);
@@ -261,6 +263,12 @@ describe('API Ndao Voyage', () => {
     expect(blocks.body).toHaveLength(1);
     await api('post', `/admin/reservations/${otherId}/confirm`).expect(409);
     expect((await api('get', `/admin/reservations/${otherId}`)).body.status).toBe('EN_ATTENTE_WHATSAPP');
+    // Signal de chevauchement : la demande en attente voit la réservation confirmée, qui voit la demande.
+    const alerts = (await api('get', '/admin/reservations/alerts').expect(200)).body;
+    expect(alerts[otherId].overlaps).toHaveLength(1);
+    expect(alerts[otherId].taken).toHaveLength(1);
+    expect(alerts[ids.reservation].overlaps).toContain(other);
+    expect(alerts[ids.reservation].taken).toHaveLength(0);
     const quote = await http().post('/api/public/quote').send(trip()).expect(200);
     expect(quote.body.warnings).toContain('VEHICLE_UNAVAILABLE');
     const own = await api('post', `/admin/reservations/quote?exclude=${ids.reservation}`).send(trip()).expect(200);
@@ -282,6 +290,39 @@ describe('API Ndao Voyage', () => {
 
     await api('patch', `/admin/reservations/${otherId}`).send({ status: 'ANNULEE' }).expect(200);
     await api('patch', `/admin/reservations/${ids.reservation}`).send({ startDate: '2027-05-10' }).expect(200);
+  });
+
+  it('refuse une demande avec un message WhatsApp et ignore un envoi en double', async () => {
+    const phone = '+33 6 33 33 33 33';
+    const first = (await http().post('/api/reservations').send({ ...booking(), customerPhone: phone }).expect(201)).body;
+    // Même demande renvoyée (double clic) : la même référence revient, rien n'est créé en plus.
+    const again = (await http().post('/api/reservations').send({ ...booking(), customerPhone: '+33633333333' }).expect(201)).body;
+    expect(again.reference).toBe(first.reference);
+    const list = await api('get', `/admin/reservations?q=${first.reference}`).expect(200);
+    expect(list.body.items).toHaveLength(1);
+    const id = list.body.items[0].id;
+
+    // Doublon créé à la main côté admin : signalé des deux côtés.
+    const twin = await api('post', '/admin/reservations').send({ ...booking(), customerPhone: phone }).expect(201);
+    const alerts = (await api('get', '/admin/reservations/alerts').expect(200)).body;
+    expect(alerts[id].duplicates).toContain(twin.body.reference);
+    expect(alerts[twin.body.id].duplicates).toContain(first.reference);
+    await api('delete', `/admin/reservations/${twin.body.id}`).expect(204);
+
+    const refused = await api('post', `/admin/reservations/${id}/refuse`).send({ reason: 'UNAVAILABLE' }).expect(200);
+    expect(refused.body.reservation.status).toBe('ANNULEE');
+    expect(refused.body.reservation.adminNotes).toContain('Refusée');
+    expect(refused.body.url).toContain('https://wa.me/33633333333?text=');
+    expect(decodeURIComponent(refused.body.url)).toContain('pas donner suite');
+    const tracked = await http().post('/api/reservations/track').send({ reference: first.reference, phone }).expect(200);
+    expect(tracked.body.status).toBe('ANNULEE');
+    // Une demande refusée n'est plus considérée comme doublon : un nouvel envoi crée une nouvelle demande.
+    const retry = (await http().post('/api/reservations').send({ ...booking(), customerPhone: phone }).expect(201)).body;
+    expect(retry.reference).not.toBe(first.reference);
+    const retryId = (await api('get', `/admin/reservations?q=${retry.reference}`)).body.items[0].id;
+    await api('delete', `/admin/reservations/${retryId}`).expect(204);
+    await api('post', '/admin/reservations/999999/refuse').expect(404);
+    await api('delete', `/admin/reservations/${id}`).expect(204);
   });
 
   it('permet la saisie manuelle, le prix négocié et la suppression', async () => {

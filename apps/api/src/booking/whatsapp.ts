@@ -106,5 +106,49 @@ export function confirmationMessage(r: Reservation, siteUrl: string) {
   ].join('\n');
 }
 
-export const whatsappLink = (phone: string, text: string) =>
+const REFUSAL = {
+  fr: {
+    hello: (name: string) => `Bonjour ${name}, ici Ndao Voyage.`,
+    sorry: (ref: string) => `Nous ne pouvons malheureusement pas donner suite à votre demande ${ref}.`,
+    UNAVAILABLE: 'Le véhicule ou l’hébergement demandé n’est pas disponible sur ces dates.',
+    OTHER: 'Elle ne peut pas être réalisée dans les conditions demandées.',
+    offer: 'Nous serions ravis de vous proposer une autre date ou une autre formule : dites-nous ce qui vous conviendrait.',
+    site: 'Voir nos circuits',
+    bye: 'Merci de votre confiance !',
+  },
+  en: {
+    hello: (name: string) => `Hello ${name}, this is Ndao Voyage.`,
+    sorry: (ref: string) => `Unfortunately we cannot follow up on your request ${ref}.`,
+    UNAVAILABLE: 'The vehicle or accommodation you asked for is not available on these dates.',
+    OTHER: 'It cannot be carried out under the requested conditions.',
+    offer: 'We would be glad to offer you another date or option: let us know what would suit you.',
+    site: 'See our tours',
+    bye: 'Thank you for your trust!',
+  },
+};
+
+export type RefusalReason = 'UNAVAILABLE' | 'OTHER';
+
+/** Message envoyé au client quand sa demande est refusée (indisponibilité, doublon, etc.). */
+export function refusalMessage(r: Reservation, reason: RefusalReason, siteUrl: string) {
+  const lang = r.locale === 'en' ? 'en' : 'fr';
+  const t = TEXTS[lang];
+  const c = REFUSAL[lang];
+  return [
+    c.hello(r.customerName),
+    '',
+    c.sorry(r.reference),
+    c[reason],
+    '',
+    `${t.trip} : ${r.tripLabel}`,
+    `${t.dates} : ${formatDate(r.startDate)} → ${formatDate(r.endDate)}`,
+    '',
+    c.offer,
+    ...(siteUrl ? ['', `${c.site} : ${siteUrl}/circuits`] : []),
+    '',
+    c.bye,
+  ].join('\n');
+}
+
+export const whatsappLink =(phone: string, text: string) =>
   `https://wa.me/${phone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;

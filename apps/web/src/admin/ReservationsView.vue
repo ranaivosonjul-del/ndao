@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import {
+  Ban,
   CalendarDays,
   CalendarPlus,
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Eye,
   Inbox,
+  Layers,
   MessageCircle,
   Pencil,
   Plus,
@@ -15,7 +18,7 @@ import {
   Users,
   Wallet,
 } from '@lucide/vue';
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
 import { api, query } from '../api';
@@ -50,6 +53,18 @@ const pages = computed(() => Math.max(1, Math.ceil((data.value?.total ?? 0) / 20
 const counts = computed<Record<string, number>>(() => stats.data?.byStatus ?? {});
 const totalCount = computed(() => Object.values(counts.value).reduce((a, b) => a + b, 0));
 
+/** Doublons / chevauchements, par id de réservation. */
+const alerts = ref<Record<number, { duplicates: string[]; overlaps: string[]; taken: string[] }>>({});
+async function loadAlerts() {
+  try {
+    alerts.value = await api.get('/admin/reservations/alerts');
+  } catch {
+    alerts.value = {}; // les signaux sont un confort : on ne bloque pas la liste
+  }
+}
+onMounted(loadAlerts);
+const alertOf = (r: any) => alerts.value[r.id];
+
 const detail = ref<any>(null);
 const editing = ref<{ record: any } | null>(route.query.new ? { record: null } : null);
 
@@ -58,7 +73,7 @@ async function load(id: number) {
 }
 
 async function refresh() {
-  await Promise.all([reload(), refreshStats()]);
+  await Promise.all([reload(), refreshStats(), loadAlerts()]);
 }
 
 async function show(row: any) {
@@ -99,6 +114,23 @@ async function confirmBooking(row: any) {
   }
 }
 
+async function refuse(row: any) {
+  if (!(await ui.ask(t('admin.res.refuse'), t('admin.res.refuseText', { ref: row.reference })))) return;
+  try {
+    const { reservation, url } = await api.post(`/admin/reservations/${row.id}/refuse`, { reason: 'UNAVAILABLE' });
+    if (detail.value?.id === row.id) detail.value = reservation;
+    ui.notify(t('admin.res.refused'));
+    await refresh();
+    const send = await ui.ask(t('admin.res.sendRefusal'), t('admin.res.sendRefusalAsk', { ref: row.reference }), false, {
+      ok: t('admin.res.send'),
+      cancel: t('admin.res.later'),
+    });
+    if (send) window.open(url, '_blank', 'noopener');
+  } catch (e) {
+    ui.fail(e);
+  }
+}
+
 async function remove(row: any) {
   if (!(await ui.ask(t('admin.deleteTitle'), t('admin.deleteText', { name: row.reference })))) return;
   try {
@@ -124,7 +156,8 @@ async function whatsapp(row: any) {
   }
 }
 
-const whatsappLabel = (r: any) => t(r.status === 'CONFIRMEE' ? 'admin.res.sendConfirmation' : 'admin.res.whatsapp');
+const whatsappLabel = (r: any) =>
+  t(r.status === 'CONFIRMEE' ? 'admin.res.sendConfirmation' : r.status === 'ANNULEE' ? 'admin.res.sendRefusal' : 'admin.res.whatsapp');
 
 function saved() {
   editing.value = null;
@@ -132,6 +165,7 @@ function saved() {
 }
 
 const confirmable = (r: any) => !['CONFIRMEE', 'ANNULEE'].includes(r.status);
+const refusable = (r: any) => r.status !== 'ANNULEE';
 /** Avancement du dossier, hors annulation. */
 const STEPS = STATUSES.filter((s) => s !== 'ANNULEE');
 </script>
@@ -191,7 +225,14 @@ const STEPS = STATUSES.filter((s) => s !== 'ANNULEE');
           <td>{{ row.tripLabel }}<div class="muted small">{{ row.vehicleName }}</div></td>
           <td class="tight">{{ date(row.startDate) }}<div class="muted small">→ {{ date(row.endDate) }}</div></td>
           <td class="tight">{{ eur(row.totalEur) }}<div class="muted small">{{ mga(row.totalMga) }}</div></td>
-          <td><Badge :tone="statusMeta[row.status].tone" :icon="statusMeta[row.status].icon">{{ label('status', row.status) }}</Badge></td>
+          <td>
+            <Badge :tone="statusMeta[row.status].tone" :icon="statusMeta[row.status].icon">{{ label('status', row.status) }}</Badge>
+            <div v-if="alertOf(row) && row.status !== 'ANNULEE'" class="alerts">
+              <Badge v-if="alertOf(row).duplicates.length" tone="warn" :icon="Copy" :title="t('admin.res.duplicateHint', { refs: alertOf(row).duplicates.join(', ') })">{{ t('admin.res.duplicate') }}</Badge>
+              <Badge v-if="alertOf(row).taken.length" tone="danger" :icon="Ban" :title="t('admin.res.takenHint', { refs: alertOf(row).taken.join(', ') })">{{ t('admin.res.taken') }}</Badge>
+              <Badge v-else-if="alertOf(row).overlaps.length" tone="warn" :icon="Layers" :title="t('admin.res.overlapHint', { refs: alertOf(row).overlaps.join(', ') })">{{ t('admin.res.overlap') }}</Badge>
+            </div>
+          </td>
           <td class="actions">
             <button class="icon-btn whatsapp" :aria-label="whatsappLabel(row)" :title="whatsappLabel(row)" @click="whatsapp(row)">
               <MessageCircle :size="17" />
@@ -204,6 +245,15 @@ const STEPS = STATUSES.filter((s) => s !== 'ANNULEE');
               @click="confirmBooking(row)"
             >
               <Check :size="17" />
+            </button>
+            <button
+              v-if="refusable(row)"
+              class="icon-btn danger"
+              :aria-label="t('admin.res.refuse')"
+              :title="t('admin.res.refuse')"
+              @click="refuse(row)"
+            >
+              <Ban :size="17" />
             </button>
             <button class="icon-btn" :aria-label="t('admin.res.details')" :title="t('admin.res.details')" @click="show(row)">
               <Eye :size="17" />
@@ -266,11 +316,17 @@ const STEPS = STATUSES.filter((s) => s !== 'ANNULEE');
         <span><Wallet :size="16" /> {{ t('admin.res.amount') }} <span v-if="detail.priceOverridden" class="chip warn">{{ t('admin.res.negotiated') }}</span></span>
         <span class="right"><strong>{{ eur(detail.totalEur) }}</strong><br />{{ mga(detail.totalMga) }}</span>
       </div>
+      <div v-if="alertOf(detail) && detail.status !== 'ANNULEE'" class="stack">
+        <p v-if="alertOf(detail).taken.length" class="notice danger"><strong>{{ t('admin.res.taken') }}</strong><br />{{ t('admin.res.takenHint', { refs: alertOf(detail).taken.join(', ') }) }}</p>
+        <p v-else-if="alertOf(detail).overlaps.length" class="notice warn"><strong>{{ t('admin.res.overlap') }}</strong><br />{{ t('admin.res.overlapHint', { refs: alertOf(detail).overlaps.join(', ') }) }}</p>
+        <p v-if="alertOf(detail).duplicates.length" class="notice warn"><strong>{{ t('admin.res.duplicate') }}</strong><br />{{ t('admin.res.duplicateHint', { refs: alertOf(detail).duplicates.join(', ') }) }}</p>
+      </div>
       <p v-if="detail.message" class="notice"><strong>{{ t('admin.res.message') }}</strong><br />{{ detail.message }}</p>
       <p v-if="detail.adminNotes" class="notice warn"><strong>{{ t('admin.res.notes') }}</strong><br />{{ detail.adminNotes }}</p>
       <div class="row" style="justify-content: flex-end">
         <button class="btn whatsapp" @click="whatsapp(detail)"><MessageCircle :size="17" />{{ whatsappLabel(detail) }}</button>
         <button v-if="confirmable(detail)" class="btn" @click="confirmBooking(detail)"><Check :size="17" />{{ t('admin.res.markConfirmed') }}</button>
+        <button v-if="refusable(detail)" class="btn danger" @click="refuse(detail)"><Ban :size="17" />{{ t('admin.res.refuse') }}</button>
         <button class="btn ghost" @click="edit(detail)"><Pencil :size="16" />{{ t('common.edit') }}</button>
       </div>
     </div>

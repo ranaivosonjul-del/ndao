@@ -1,8 +1,8 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomInt } from 'node:crypto';
-import { EntityManager, Repository } from 'typeorm';
-import { addDays } from '../common/dates';
+import { EntityManager, MoreThanOrEqual, Not, Repository } from 'typeorm';
+import { addDays, today } from '../common/dates';
 import { BlockReason, ReservationSource, ReservationStatus, ResourceStatus } from '../common/enums';
 import { Accommodation, AvailabilityBlock, Reservation, Vehicle } from '../database/entities';
 import { AvailabilityService } from './availability.service';
@@ -32,6 +32,18 @@ const TRIP_KEYS = [
   'includeLodging',
   'options',
 ] as const;
+
+export const phoneDigits = (phone: string) => phone.replace(/\D/g, '').replace(/^00/, '');
+
+/** Signaux affichés à l'administrateur sur une réservation encore active. */
+export interface ReservationAlert {
+  /** Même client, même voyage, mêmes dates : probablement envoyée deux fois. */
+  duplicates: string[];
+  /** Autres demandes actives sur le même véhicule et des dates qui se chevauchent. */
+  overlaps: string[];
+  /** Une réservation déjà confirmée occupe ce véhicule sur ces dates : impossible à confirmer. */
+  taken: string[];
+}
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -162,6 +174,76 @@ export class ReservationsService {
       if (tripChanged || locked.status !== previousStatus) await this.syncBlocks(manager, locked);
     });
     return this.findOne(id);
+  }
+
+  /**
+   * Refuse une demande : elle passe en « Annulée » (les dates bloquées sont libérées) et le motif est noté.
+   * On annule plutôt que de supprimer pour que le client voie « Annulée » dans le suivi.
+   */
+  async refuse(id: number, reason: 'UNAVAILABLE' | 'OTHER') {
+    const current = await this.findOne(id);
+    const label = reason === 'UNAVAILABLE' ? 'indisponible' : 'autre motif';
+    const note = `Refusée le ${today()} (${label})`;
+    const adminNotes = [current.adminNotes, note].filter(Boolean).join('\n');
+    return this.update(id, {}, { status: ReservationStatus.CANCELLED, adminNotes });
+  }
+
+  /** Doublons et chevauchements entre les réservations encore actives (non annulées, non terminées). */
+  async alerts(): Promise<Record<number, ReservationAlert>> {
+    const active = await this.reservations.find({
+      where: { status: Not(ReservationStatus.CANCELLED), endDate: MoreThanOrEqual(today()) },
+    });
+    const result: Record<number, ReservationAlert> = {};
+    for (const a of active) {
+      const alert: ReservationAlert = { duplicates: [], overlaps: [], taken: [] };
+      for (const b of active) {
+        if (a.id === b.id) continue;
+        const sameTrip =
+          phoneDigits(a.customerPhone) === phoneDigits(b.customerPhone) &&
+          a.circuitId === b.circuitId &&
+          a.vehicleId === b.vehicleId &&
+          a.startDate === b.startDate &&
+          a.endDate === b.endDate;
+        if (sameTrip) {
+          alert.duplicates.push(b.reference);
+          continue;
+        }
+        const sameVehicle = a.vehicleId !== null && a.vehicleId === b.vehicleId;
+        if (sameVehicle && a.startDate <= b.endDate && b.startDate <= a.endDate) {
+          alert.overlaps.push(b.reference);
+          if (b.status === ReservationStatus.CONFIRMED && a.status !== ReservationStatus.CONFIRMED) {
+            alert.taken.push(b.reference);
+          }
+        }
+      }
+      if (alert.duplicates.length || alert.overlaps.length) result[a.id] = alert;
+    }
+    return result;
+  }
+
+  /** Demande identique (même numéro, même voyage, mêmes dates) envoyée depuis le site dans les dernières 24 h. */
+  async findRecentDuplicate(trip: TripDto, phone: string) {
+    const since = new Date(Date.now() - 24 * 3_600_000);
+    const candidates = await this.reservations.find({
+      where: {
+        status: Not(ReservationStatus.CANCELLED),
+        source: ReservationSource.WEBSITE,
+        startDate: trip.startDate,
+        circuitId: trip.circuitId ?? undefined,
+        vehicleId: trip.vehicleId ?? undefined,
+        createdAt: MoreThanOrEqual(since),
+      },
+    });
+    return candidates.find(
+      (r) =>
+        phoneDigits(r.customerPhone) === phoneDigits(phone) &&
+        r.travelers === trip.travelers &&
+        r.circuitId === (trip.circuitId ?? null) &&
+        r.vehicleId === (trip.vehicleId ?? null) &&
+        r.departureCityId === (trip.departureCityId ?? null) &&
+        r.destinationCityId === (trip.destinationCityId ?? null) &&
+        (trip.circuitId || r.endDate === (trip.endDate ?? trip.startDate)),
+    );
   }
 
   confirm(id: number) {

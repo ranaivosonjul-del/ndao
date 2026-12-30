@@ -288,11 +288,10 @@ export class BookingController {
   @Throttle({ default: { limit: 6, ttl: 60_000 } })
   async create(@Body() dto: BookingDto) {
     const { customerName, customerPhone, locale, message, website: _, ...trip } = dto;
-    const saved = await this.service.create(
-      trip,
-      { customerName, customerPhone, locale, message },
-      ReservationSource.WEBSITE,
-    );
+    // Double clic ou renvoi du formulaire : on renvoie la demande existante au lieu d'en créer une seconde.
+    const saved =
+      (await this.service.findRecentDuplicate(trip, customerPhone)) ??
+      (await this.service.create(trip, { customerName, customerPhone, locale, message }, ReservationSource.WEBSITE));
     return {
       reference: saved.reference,
       status: saved.status,
