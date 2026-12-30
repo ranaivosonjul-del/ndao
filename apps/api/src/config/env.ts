@@ -23,7 +23,8 @@ export const env = {
   },
   get apiPort() {
     // PORT : variable imposée par les hébergeurs de type PaaS.
-    return Number(process.env.API_PORT ?? process.env.PORT ?? 3000);
+    // PORT est prioritaire : l'hébergeur y met le port réellement routé vers l'application.
+    return Number(process.env.PORT ?? process.env.API_PORT ?? 3000);
   },
   /** Dossier du site compilé (apps/web/dist) : l'API le sert s'il existe. */
   get webDist() {

@@ -8,7 +8,7 @@ import { env } from './config/env';
 
 async function bootstrap() {
   const app = setupApp(await NestFactory.create<NestExpressApplication>(AppModule));
-  await app.listen(env.apiPort);
+  await app.listen(env.apiPort, '0.0.0.0');
   new Logger('Ndao Voyage').log(`API disponible sur http://localhost:${env.apiPort}/api`);
 }
 
