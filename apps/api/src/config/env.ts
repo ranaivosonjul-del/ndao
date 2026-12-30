@@ -5,6 +5,12 @@ import { resolve } from 'node:path';
 config({ path: resolve(process.cwd(), '.env'), quiet: true });
 config({ path: resolve(process.cwd(), '../../.env'), quiet: true });
 
+// Certains hébergeurs créent une variable vide pour chaque ligne de .env.example : une valeur vide
+// équivaut à « non définie » (sinon API_PORT="" donnerait le port 0, DB_PORT="" aussi).
+for (const [name, value] of Object.entries(process.env)) {
+  if (value?.trim() === '') delete process.env[name];
+}
+
 function required(name: string): string {
   const value = process.env[name];
   if (!value) throw new Error(`Variable d'environnement manquante : ${name}`);
