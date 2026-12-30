@@ -208,6 +208,7 @@ const STEPS = STATUSES.filter((s) => s !== 'ANNULEE');
           <th>{{ t('admin.res.client') }}</th>
           <th>{{ t('admin.res.trip') }}</th>
           <th>{{ t('admin.res.dates') }}</th>
+          <th>{{ t('admin.res.receivedOn') }}</th>
           <th>{{ t('admin.res.amount') }}</th>
           <th>{{ t('admin.field.status') }}</th>
           <th class="right">{{ t('common.actions') }}</th>
@@ -224,6 +225,7 @@ const STEPS = STATUSES.filter((s) => s !== 'ANNULEE');
           </td>
           <td>{{ row.tripLabel }}<div class="muted small">{{ row.vehicleName }}</div></td>
           <td class="tight">{{ date(row.startDate) }}<div class="muted small">→ {{ date(row.endDate) }}</div></td>
+          <td class="tight">{{ date(row.createdAt) }}<div class="muted small">{{ label('source', row.source) }}</div></td>
           <td class="tight">{{ eur(row.totalEur) }}<div class="muted small">{{ mga(row.totalMga) }}</div></td>
           <td>
             <Badge :tone="statusMeta[row.status].tone" :icon="statusMeta[row.status].icon">{{ label('status', row.status) }}</Badge>
@@ -267,12 +269,12 @@ const STEPS = STATUSES.filter((s) => s !== 'ANNULEE');
           </td>
         </tr>
         <tr v-if="data && !data.items.length">
-          <td colspan="7">
+          <td colspan="8">
             <div class="empty"><Inbox :size="44" aria-hidden="true" /><p>{{ t('admin.empty') }}</p></div>
           </td>
         </tr>
         <template v-if="!data && !error">
-          <tr v-for="n in 4" :key="`s${n}`"><td colspan="7"><span class="skeleton" /></td></tr>
+          <tr v-for="n in 4" :key="`s${n}`"><td colspan="8"><span class="skeleton" /></td></tr>
         </template>
       </tbody>
     </table>

@@ -339,6 +339,7 @@ export default {
       client: 'Client',
       trip: 'Voyage',
       dates: 'Dates',
+      receivedOn: 'Reçue le',
       amount: 'Montant',
       source: 'Origine',
       new: 'Nouvelle réservation',

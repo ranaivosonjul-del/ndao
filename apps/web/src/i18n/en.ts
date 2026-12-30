@@ -341,6 +341,7 @@ const en: typeof fr = {
       client: 'Customer',
       trip: 'Trip',
       dates: 'Dates',
+      receivedOn: 'Received on',
       amount: 'Amount',
       source: 'Source',
       new: 'New booking',
