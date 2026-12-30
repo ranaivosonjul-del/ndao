@@ -24,6 +24,18 @@ export const dataSourceOptions = (direct = false): DataSourceOptions => {
         // DB_SSL=1 : connexion chiffrée (comme sslmode=require), exigée par la plupart des bases hébergées.
         ...(env.db.ssl ? { ssl: { rejectUnauthorized: false } } : {}),
       };
+  // Aide au diagnostic (sans mot de passe) : quel hôte est réellement utilisé ?
+  if (direct && process.env.NODE_ENV === 'production') {
+    let host = env.db.host;
+    if (url) {
+      try {
+        host = new URL(url).hostname;
+      } catch {
+        host = '(adresse DATABASE_URL invalide)';
+      }
+    }
+    console.log(`Base de données : ${url ? 'adresse DATABASE_URL' : 'variables DB_*'} → hôte « ${host} »`);
+  }
   return {
     type: 'postgres',
     ...connection,
