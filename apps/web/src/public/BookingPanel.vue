@@ -30,7 +30,7 @@ const form = reactive({
   ...props.preset,
 });
 const chosen = reactive<Record<number, number>>({});
-const customer = reactive({ customerName: '', customerPhone: '', message: '', website: '' });
+const customer = reactive({ customerName: '', customerPhone: '', message: '', website: '', acceptTerms: false });
 
 watch(
   () => form.startDate,
@@ -274,6 +274,10 @@ async function book() {
       <label class="field">
         <span class="lbl"><MessageCircle :size="14" aria-hidden="true" />{{ t('booking.message') }}</span>
         <textarea v-model="customer.message" maxlength="500" rows="2" />
+      </label>
+      <label class="check terms">
+        <input v-model="customer.acceptTerms" type="checkbox" required />
+        <span>{{ t('booking.termsPrefix') }} <RouterLink to="/conditions" target="_blank">{{ t('booking.termsLink') }}</RouterLink></span>
       </label>
       <input v-model="customer.website" class="sr-only" tabindex="-1" autocomplete="off" aria-hidden="true" />
       <p v-if="sendError" class="notice danger">{{ t('booking.error') }} {{ sendError }}</p>

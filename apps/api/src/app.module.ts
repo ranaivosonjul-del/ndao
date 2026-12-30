@@ -9,9 +9,12 @@ import {
   OptionsController,
   SegmentsController,
 } from './admin/catalog.controllers';
+import { CalendarController } from './admin/calendar.controller';
 import { CircuitsController } from './admin/circuits.controller';
 import { DriversController, VehiclesController } from './admin/fleet.controllers';
 import { DashboardController, ReservationsController } from './admin/reservations.controller';
+import { ReviewsController } from './admin/reviews.controller';
+import { SettingsController } from './admin/settings.controller';
 import { AuthModule } from './auth/auth';
 import { BookingModule } from './booking/booking.module';
 import { CacheInvalidationInterceptor, CacheModule } from './common/cache';
@@ -43,6 +46,9 @@ import { BookingController, PublicController } from './public/public.controller'
     OptionsController,
     ReservationsController,
     DashboardController,
+    CalendarController,
+    ReviewsController,
+    SettingsController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

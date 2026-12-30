@@ -1,11 +1,12 @@
 <script setup lang="ts">
 /** Suivi d'une demande sans compte : référence + numéro WhatsApp. */
-import { LoaderCircle, MessageCircle, RefreshCw, Search, TicketCheck } from '@lucide/vue';
+import { Download, LoaderCircle, MessageCircle, RefreshCw, Search, Star, TicketCheck } from '@lucide/vue';
 import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
 import { STATUSES, statusMeta } from '../admin/icons';
-import { api, ApiError } from '../api';
+import { api, ApiError, download } from '../api';
+import Stars from '../components/Stars.vue';
 import { useAsync, useFormat } from '../utils';
 import PageHead from './PageHead.vue';
 
@@ -28,8 +29,40 @@ const contactUrl = computed(
     `https://wa.me/${config.value.whatsappNumber}?text=${encodeURIComponent(t('track.contactText', { ref: booking.value?.reference }))}`,
 );
 
+const reviewForm = reactive({ rating: 0, comment: '' });
+const reviewSent = ref(false);
+const reviewError = ref('');
+
+async function submitReview() {
+  reviewError.value = '';
+  try {
+    await api.post('/reservations/review', {
+      reference: booking.value.reference,
+      phone: form.phone,
+      rating: reviewForm.rating,
+      comment: reviewForm.comment,
+    });
+    reviewSent.value = true;
+    booking.value.canReview = false;
+  } catch (e) {
+    reviewError.value = (e as Error).message;
+  }
+}
+
+async function downloadReceipt() {
+  try {
+    await download('POST', '/reservations/receipt', `${booking.value.reference}.pdf`, {
+      reference: booking.value.reference,
+      phone: form.phone,
+    });
+  } catch (e) {
+    errorText.value = (e as Error).message;
+  }
+}
+
 async function search() {
   loading.value = true;
+  reviewSent.value = false;
   errorKey.value = errorText.value = '';
   try {
     booking.value = await api.post('/reservations/track', { ...form });
@@ -95,7 +128,26 @@ async function search() {
           <span>{{ t(booking.status === 'CONFIRMEE' ? 'track.amount' : 'track.estimate') }}</span>
           <span class="right"><strong>{{ eur(booking.totalEur) }}</strong><br /><span class="muted">{{ mga(booking.totalMga) }}</span></span>
         </div>
+        <div v-if="booking.payment.instructions" class="notice pay-how">
+          <strong>{{ t('track.pay.howTitle') }}</strong><br />
+          {{
+            t('track.pay.howText', {
+              amount: mga(booking.payment.depositMga),
+              number: booking.payment.instructions.number,
+              name: booking.payment.instructions.name ? t('track.pay.inName', { name: booking.payment.instructions.name }) : '',
+              ref: booking.reference,
+            })
+          }}
+        </div>
+        <div v-if="booking.payment.paidMga > 0" class="stack pay-summary">
+          <div class="row between"><span>{{ t('track.pay.paid') }}</span><strong>{{ mga(booking.payment.paidMga) }}</strong></div>
+          <div v-if="booking.payment.balanceMga > 0" class="row between"><span>{{ t('track.pay.balance') }}</span><strong>{{ mga(booking.payment.balanceMga) }}</strong></div>
+          <p v-else class="notice success">{{ t('track.pay.settled') }}</p>
+        </div>
         <div class="row">
+          <button v-if="booking.status !== 'ANNULEE'" type="button" class="btn ghost" @click="downloadReceipt">
+            <Download :size="16" aria-hidden="true" />{{ t('track.download') }}
+          </button>
           <a v-if="contactUrl" class="btn whatsapp" :href="contactUrl" target="_blank" rel="noopener">
             <MessageCircle :size="17" aria-hidden="true" />{{ t('track.contact') }}
           </a>
@@ -104,6 +156,38 @@ async function search() {
           </button>
         </div>
       </section>
+
+      <section v-if="booking && (booking.canReview || reviewSent || booking.reviewed)" class="card pad stack">
+        <h2><Star :size="22" aria-hidden="true" />{{ t('track.review.title') }}</h2>
+        <p v-if="reviewSent" class="notice success" role="status">{{ t('track.review.thanks') }}</p>
+        <p v-else-if="booking.reviewed" class="muted">{{ t('track.review.already') }}</p>
+        <form v-else class="stack" @submit.prevent="submitReview">
+          <p class="muted">{{ t('track.review.lead') }}</p>
+          <fieldset class="rating">
+            <legend>{{ t('track.review.rating') }}</legend>
+            <button v-for="n in 5" :key="n" type="button" :aria-label="t('track.review.stars', { n })" :aria-pressed="reviewForm.rating === n" @click="reviewForm.rating = n">
+              <Star :size="32" :fill="n <= reviewForm.rating ? 'currentColor' : 'none'" aria-hidden="true" />
+            </button>
+          </fieldset>
+          <label class="field">
+            {{ t('track.review.comment') }}
+            <textarea v-model="reviewForm.comment" rows="3" maxlength="1000" />
+          </label>
+          <p v-if="reviewError" class="notice danger" role="alert">{{ reviewError }}</p>
+          <button class="btn" type="submit" :disabled="!reviewForm.rating">{{ t('track.review.send') }}</button>
+        </form>
+        <Stars v-if="reviewForm.rating && reviewSent" :value="reviewForm.rating" />
+      </section>
     </div>
   </div>
 </template>
+
+<style scoped>
+.pay-how { line-height: 1.55; }
+.pay-summary { gap: .35rem; }
+.rating { display: flex; gap: .2rem; border: 0; margin: 0; padding: 0; }
+.rating legend { padding: 0; margin-bottom: .3rem; font-size: .85rem; color: var(--muted); }
+.rating button { background: none; border: 0; padding: .15rem; color: #c98a00; cursor: pointer; border-radius: 8px; }
+.rating button:hover { transform: scale(1.12); }
+.rating button:focus-visible { outline: 2px solid var(--azur); }
+</style>

@@ -15,6 +15,7 @@ import {
   AdminRole,
   BlockReason,
   OptionCategory,
+  PaymentMethod,
   PricingUnit,
   ReservationSource,
   ReservationStatus,
@@ -212,6 +213,18 @@ export interface SelectedOption {
   quantity: number;
 }
 
+/** Paiement enregistré à la main par l'administrateur (MVola, virement, espèces...). */
+export interface Payment {
+  id: string;
+  kind: 'DEPOSIT' | 'BALANCE';
+  amountMga: number;
+  method: PaymentMethod;
+  /** Numéro de transaction ou remarque. */
+  note: string;
+  /** Jour de réception (AAAA-MM-JJ). */
+  receivedAt: string;
+}
+
 @Entity('reservations')
 export class Reservation extends Base {
   @Column({ unique: true, length: 20 }) reference: string;
@@ -255,6 +268,47 @@ export class Reservation extends Base {
   status: ReservationStatus;
   @Column({ type: 'enum', enum: ReservationSource, default: ReservationSource.WEBSITE }) source: ReservationSource;
   @Column({ type: 'timestamptz', nullable: true }) confirmedAt: Date | null;
+
+  /** Date d'envoi du devis au client. */
+  @Column({ type: 'timestamptz', nullable: true }) quoteSentAt: Date | null;
+  /** Acompte demandé, figé à l'envoi du devis. */
+  @Money() depositEur: number;
+  @Money() depositMga: number;
+  @Column({ type: 'json', default: () => "'[]'" }) payments: Payment[];
+
+  /** Chauffeur affecté (par défaut celui du véhicule). */
+  @Column({ type: 'int', nullable: true }) driverId: number | null;
+  @ManyToOne(() => Driver, { onDelete: 'SET NULL', nullable: true }) @JoinColumn() driver: Driver | null;
+
+  /** Moment où le client a accepté les conditions en envoyant sa demande. */
+  @Column({ type: 'timestamptz', nullable: true }) termsAcceptedAt: Date | null;
+}
+
+/** Réglages du site (une seule ligne, id = 1) : paiement, acompte, conditions de vente. */
+@Entity('site_settings')
+export class SiteSettings {
+  @PrimaryGeneratedColumn() id: number;
+  @Column({ length: 40, default: '' }) mvolaNumber: string;
+  @Column({ length: 150, default: '' }) mvolaName: string;
+  @Column({ default: 30 }) depositPercent: number;
+  @Column({ type: 'text', default: '' }) termsFr: string;
+  @Column({ type: 'text', default: '' }) termsEn: string;
+  @UpdateDateColumn({ type: 'timestamptz' }) updatedAt: Date;
+}
+
+/** Avis laissé par un client après son voyage ; publié seulement après validation de l'administrateur. */
+@Entity('reviews')
+export class Review extends Base {
+  @Index({ unique: true })
+  @Column() reservationId: number;
+  @ManyToOne(() => Reservation, { onDelete: 'CASCADE' }) @JoinColumn() reservation: Reservation;
+  @Column() rating: number;
+  @Column({ type: 'text' }) comment: string;
+  /** Prénom et initiale : jamais le nom complet. */
+  @Column({ length: 80 }) displayName: string;
+  @Column({ length: 300, default: '' }) tripLabel: string;
+  @Column({ length: 2, default: 'fr' }) locale: string;
+  @Column({ default: false }) isPublished: boolean;
 }
 
 /** Période indisponible (bornes incluses). */
@@ -290,4 +344,6 @@ export const entities = [
   ServiceOption,
   Reservation,
   AvailabilityBlock,
+  SiteSettings,
+  Review,
 ];

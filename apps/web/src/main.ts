@@ -1,5 +1,6 @@
 import '@fontsource-variable/fraunces';
 import '@fontsource-variable/manrope';
+import '@fontsource-variable/caveat';
 import 'leaflet/dist/leaflet.css';
 import './styles.css';
 import { createApp } from 'vue';

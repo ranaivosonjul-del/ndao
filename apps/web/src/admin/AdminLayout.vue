@@ -29,11 +29,11 @@ if (!auth.me) api.get('/auth/me').then((me) => (auth.me = me)).catch(() => undef
 
 const groups = computed(() =>
   [
-    { key: 'pilot', items: ['dashboard', 'reservations'] },
+    { key: 'pilot', items: ['dashboard', 'reservations', 'calendar', 'reviews'] },
     { key: 'fleet', items: ['vehicles', 'drivers'] },
     { key: 'catalog', items: ['accommodations', 'circuits', 'options'] },
     { key: 'territory', items: ['cities', 'road-segments'] },
-    { key: 'system', items: auth.me?.role === 'SUPER_ADMIN' ? ['admins'] : [] },
+    { key: 'system', items: auth.me?.role === 'SUPER_ADMIN' ? ['settings', 'admins'] : ['settings'] },
   ].filter((group) => group.items.length),
 );
 const current = computed(() => route.path.split('/')[2] || 'dashboard');

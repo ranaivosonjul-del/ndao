@@ -270,3 +270,14 @@
 /* Signaux doublon / chevauchement sous le statut */
 .admin .alerts { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .35rem; }
 .admin .btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+
+.admin .kpi strong.amount { font-size: 1.75rem; }
+.admin .kpis.money { margin-top: -.25rem; }
+.admin .money-line { display: flex; flex-wrap: wrap; gap: .35rem .9rem; align-items: center; font-size: .9rem; }
+.admin .pay-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
+.admin .pay-list li { display: flex; align-items: center; gap: .6rem; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 10px; }
+.admin .pay-list li > span:first-child { flex: 1; }
+.admin .driver-box { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.admin .driver-box select { flex: 1 1 12rem; width: auto; }
+.admin .section-title { margin: 0; font-size: .85rem; text-transform: uppercase; letter-spacing: .04em; color: var(--azur-deep); display: flex; align-items: center; gap: .4rem; }
+.admin .ok-text { color: var(--ok); font-weight: 700; }

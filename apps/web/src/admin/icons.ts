@@ -2,6 +2,7 @@ import {
   Ban,
   CalendarCheck,
   CalendarClock,
+  CalendarRange,
   CarFront,
   CircleCheck,
   Hotel,
@@ -12,7 +13,9 @@ import {
   Package,
   Route,
   Send,
+  Settings,
   ShieldCheck,
+  Star,
   Wallet,
   Waypoints,
   Wrench,
@@ -32,7 +35,12 @@ export const sectionIcons: Record<string, Component> = {
   cities: MapPin,
   'road-segments': Waypoints,
   admins: ShieldCheck,
+  calendar: CalendarRange,
+  reviews: Star,
+  settings: Settings,
 };
+
+export const PAYMENT_METHODS = ['MVOLA', 'ORANGE_MONEY', 'AIRTEL_MONEY', 'VIREMENT', 'ESPECES', 'AUTRE'];
 
 export const STATUSES = ['EN_ATTENTE_WHATSAPP', 'DEVIS_ENVOYE', 'ACOMPTE_RECU', 'CONFIRMEE', 'ANNULEE'];
 

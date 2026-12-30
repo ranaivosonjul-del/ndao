@@ -1,12 +1,21 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { EntityManager, MoreThanOrEqual, Not, Repository } from 'typeorm';
 import { addDays, today } from '../common/dates';
-import { BlockReason, ReservationSource, ReservationStatus, ResourceStatus } from '../common/enums';
-import { Accommodation, AvailabilityBlock, Reservation, Vehicle } from '../database/entities';
+import {
+  BLOCKING_STATUSES,
+  BlockReason,
+  PaymentMethod,
+  ReservationSource,
+  ReservationStatus,
+  ResourceStatus,
+} from '../common/enums';
+import { Accommodation, AvailabilityBlock, Driver, Payment, Reservation, Vehicle } from '../database/entities';
 import { AvailabilityService } from './availability.service';
+import { depositFor, paidMga } from './payments';
 import { Quote, QuoteService, TripDto } from './quote.service';
+import { SettingsService } from './settings.service';
 
 export interface ReservationData {
   customerName?: string;
@@ -18,6 +27,20 @@ export interface ReservationData {
   status?: ReservationStatus;
   totalEur?: number;
   totalMga?: number;
+  // Champs gérés par le serveur (jamais lus depuis un formulaire).
+  quoteSentAt?: Date;
+  depositEur?: number;
+  depositMga?: number;
+  driverId?: number | null;
+  termsAcceptedAt?: Date | null;
+}
+
+export interface PaymentInput {
+  amountMga: number;
+  method: PaymentMethod;
+  note?: string;
+  receivedAt?: string;
+  kind?: Payment['kind'];
 }
 
 const TRIP_KEYS = [
@@ -76,6 +99,7 @@ export class ReservationsService {
     @InjectRepository(Reservation) private readonly reservations: Repository<Reservation>,
     private readonly quotes: QuoteService,
     private readonly availability: AvailabilityService,
+    private readonly settings: SettingsService,
   ) {}
 
   async findOne(id: number) {
@@ -95,6 +119,7 @@ export class ReservationsService {
     const status = data.status ?? ReservationStatus.PENDING_WHATSAPP;
 
     return this.reservations.manager.transaction(async (manager) => {
+      const vehicle = trip.vehicleId ? await manager.findOneBy(Vehicle, { id: trip.vehicleId }) : null;
       let reference = newReference();
       while (await manager.existsBy(Reservation, { reference })) reference = newReference();
       const saved = await manager.save(
@@ -108,6 +133,8 @@ export class ReservationsService {
           customerEmail: data.customerEmail ?? null,
           message: data.message ?? null,
           adminNotes: data.adminNotes ?? null,
+          driverId: data.driverId !== undefined ? data.driverId : (vehicle?.driverId ?? null),
+          termsAcceptedAt: data.termsAcceptedAt ?? null,
           totalEur: data.totalEur ?? quote.totalEur,
           totalMga: data.totalMga ?? quote.totalMga,
           priceOverridden: manualPrice,
@@ -151,6 +178,12 @@ export class ReservationsService {
         totalMga: quote.totalMga,
         priceOverridden: false,
       });
+    }
+
+    // Un autre véhicule amène son chauffeur, sauf si l'administrateur en désigne un.
+    if (changes.vehicleId !== undefined && changes.vehicleId !== current.vehicleId && data.driverId === undefined) {
+      const vehicle = changes.vehicleId ? await this.reservations.manager.findOneBy(Vehicle, { id: changes.vehicleId }) : null;
+      changes.driverId = vehicle?.driverId ?? null;
     }
 
     const { recalculate: _, totalEur, totalMga, ...fields } = data;
@@ -211,7 +244,7 @@ export class ReservationsService {
         const sameVehicle = a.vehicleId !== null && a.vehicleId === b.vehicleId;
         if (sameVehicle && a.startDate <= b.endDate && b.startDate <= a.endDate) {
           alert.overlaps.push(b.reference);
-          if (b.status === ReservationStatus.CONFIRMED && a.status !== ReservationStatus.CONFIRMED) {
+          if (BLOCKING_STATUSES.includes(b.status) && !BLOCKING_STATUSES.includes(a.status)) {
             alert.taken.push(b.reference);
           }
         }
@@ -246,6 +279,102 @@ export class ReservationsService {
     );
   }
 
+  /**
+   * Envoie le devis : l'acompte est calculé (pourcentage des réglages) et figé, le statut passe à « Devis envoyé ».
+   * Le message WhatsApp est construit par le contrôleur.
+   */
+  async sendQuote(id: number, percent?: number) {
+    const settings = await this.settings.get();
+    if (!settings.mvolaNumber) {
+      throw new BadRequestException('Renseignez d’abord votre numéro MVola dans Paramètres.');
+    }
+    const current = await this.findOne(id);
+    if (![ReservationStatus.PENDING_WHATSAPP, ReservationStatus.QUOTE_SENT].includes(current.status)) {
+      throw new ConflictException('Le devis ne peut être envoyé que pour une demande en attente.');
+    }
+    const deposit = depositFor({ eur: current.totalEur, mga: current.totalMga }, percent ?? settings.depositPercent);
+    return this.update(id, {}, {
+      status: ReservationStatus.QUOTE_SENT,
+      quoteSentAt: new Date(),
+      depositEur: deposit.eur,
+      depositMga: deposit.mga,
+    });
+  }
+
+  /**
+   * Enregistre un paiement reçu. Quand l'acompte est atteint, la réservation passe à « Acompte reçu »
+   * et bloque ses dates — le tout dans une transaction : si le véhicule n'est plus libre, rien n'est enregistré.
+   */
+  async addPayment(id: number, input: PaymentInput) {
+    const settings = await this.settings.get();
+    await this.reservations.manager.transaction(async (manager) => {
+      const locked = await manager.findOne(Reservation, { where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!locked) throw new NotFoundException('Réservation introuvable');
+      if (locked.status === ReservationStatus.CANCELLED) {
+        throw new ConflictException('Cette réservation est annulée : impossible d’enregistrer un paiement.');
+      }
+      const previousStatus = locked.status;
+      const first = locked.payments.length === 0;
+      locked.payments = [
+        ...locked.payments,
+        {
+          id: randomUUID(),
+          kind: input.kind ?? (first ? 'DEPOSIT' : 'BALANCE'),
+          amountMga: input.amountMga,
+          method: input.method,
+          note: input.note ?? '',
+          receivedAt: input.receivedAt ?? today(),
+        },
+      ];
+      if (locked.depositMga <= 0) {
+        const deposit = depositFor({ eur: locked.totalEur, mga: locked.totalMga }, settings.depositPercent);
+        locked.depositEur = deposit.eur;
+        locked.depositMga = deposit.mga;
+      }
+      const waiting = [ReservationStatus.PENDING_WHATSAPP, ReservationStatus.QUOTE_SENT].includes(locked.status);
+      if (waiting && paidMga(locked) >= locked.depositMga) locked.status = ReservationStatus.DEPOSIT_RECEIVED;
+      await manager.save(locked);
+      if (locked.status !== previousStatus) await this.syncBlocks(manager, locked);
+    });
+    return this.findOne(id);
+  }
+
+  /** Supprime un paiement saisi par erreur ; sans acompte suffisant, les dates bloquées sont libérées. */
+  async removePayment(id: number, paymentId: string) {
+    await this.reservations.manager.transaction(async (manager) => {
+      const locked = await manager.findOne(Reservation, { where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!locked) throw new NotFoundException('Réservation introuvable');
+      if (!locked.payments.some((p) => p.id === paymentId)) throw new NotFoundException('Paiement introuvable');
+      locked.payments = locked.payments.filter((p) => p.id !== paymentId);
+      const previousStatus = locked.status;
+      if (locked.status === ReservationStatus.DEPOSIT_RECEIVED && paidMga(locked) < locked.depositMga) {
+        locked.status = ReservationStatus.QUOTE_SENT;
+      }
+      await manager.save(locked);
+      if (locked.status !== previousStatus) await this.syncBlocks(manager, locked);
+    });
+    return this.findOne(id);
+  }
+
+  /** Affecte un chauffeur ; refuse s'il est déjà pris par une réservation payée aux mêmes dates. */
+  async assignDriver(id: number, driverId: number | null) {
+    const current = await this.findOne(id);
+    if (driverId !== null) {
+      const driver = await this.reservations.manager.findOneBy(Driver, { id: driverId });
+      if (!driver || !driver.isActive) throw new NotFoundException('Chauffeur introuvable');
+      const clash = await this.reservations
+        .createQueryBuilder('r')
+        .where('r.driverId = :driverId AND r.id <> :id', { driverId, id })
+        .andWhere('r.status IN (:...statuses)', { statuses: BLOCKING_STATUSES })
+        .andWhere('r.startDate <= :end AND r.endDate >= :start', { start: current.startDate, end: current.endDate })
+        .getOne();
+      if (clash) {
+        throw new ConflictException(`${driver.fullName} est déjà affecté à la réservation ${clash.reference} sur ces dates`);
+      }
+    }
+    return this.update(id, {}, { driverId });
+  }
+
   confirm(id: number) {
     return this.update(id, {}, { status: ReservationStatus.CONFIRMED });
   }
@@ -272,7 +401,7 @@ export class ReservationsService {
    */
   private async syncBlocks(manager: EntityManager, r: Reservation) {
     await manager.delete(AvailabilityBlock, { reservationId: r.id });
-    if (r.status !== ReservationStatus.CONFIRMED) return;
+    if (!BLOCKING_STATUSES.includes(r.status)) return;
     const blocks = manager.getRepository(AvailabilityBlock);
 
     if (r.vehicleId) {

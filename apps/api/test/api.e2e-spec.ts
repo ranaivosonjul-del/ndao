@@ -217,7 +217,7 @@ describe('API Ndao Voyage', () => {
     travelers: 2,
     options: [{ id: ids.option }],
   });
-  const booking = () => ({ ...trip(), customerName: 'Claire Test', customerPhone: '+33 6 00 00 00 00' });
+  const booking = () => ({ ...trip(), customerName: 'Claire Test', customerPhone: '+33 6 00 00 00 00', acceptTerms: true });
 
   it('enregistre une demande du site et génère le lien WhatsApp', async () => {
     const quote = await http().post('/api/public/quote').send(trip()).expect(200);
@@ -227,6 +227,9 @@ describe('API Ndao Voyage', () => {
 
     await http().post('/api/reservations').send({ ...booking(), customerPhone: '0340000000' }).expect(400);
     await http().post('/api/reservations').send({ ...booking(), totalEur: 1 }).expect(400);
+    // Les conditions de vente doivent être acceptées.
+    await http().post('/api/reservations').send({ ...booking(), acceptTerms: false }).expect(400);
+    await http().post('/api/reservations').send({ ...booking(), acceptTerms: undefined }).expect(400);
     const res = await http().post('/api/reservations').send(booking()).expect(201);
     expect(res.body.status).toBe('EN_ATTENTE_WHATSAPP');
     expect(res.body.whatsappUrl).toContain(`https://wa.me/${env.whatsappNumber}?text=`);
@@ -303,7 +306,8 @@ describe('API Ndao Voyage', () => {
     const id = list.body.items[0].id;
 
     // Doublon créé à la main côté admin : signalé des deux côtés.
-    const twin = await api('post', '/admin/reservations').send({ ...booking(), customerPhone: phone }).expect(201);
+    const { acceptTerms: _, ...adminBooking } = booking();
+    const twin = await api('post', '/admin/reservations').send({ ...adminBooking, customerPhone: phone }).expect(201);
     const alerts = (await api('get', '/admin/reservations/alerts').expect(200)).body;
     expect(alerts[id].duplicates).toContain(twin.body.reference);
     expect(alerts[twin.body.id].duplicates).toContain(first.reference);
@@ -323,6 +327,137 @@ describe('API Ndao Voyage', () => {
     await api('delete', `/admin/reservations/${retryId}`).expect(204);
     await api('post', '/admin/reservations/999999/refuse').expect(404);
     await api('delete', `/admin/reservations/${id}`).expect(204);
+  });
+
+  it('gère le devis, l’acompte MVola, le solde, le chauffeur, le reçu et le calendrier', async () => {
+    const phone = '+33 6 44 44 44 44';
+    const dates = { startDate: '2027-09-01' };
+    // Une réservation confirmée d'un autre test occupe déjà un blocage sur ce véhicule.
+    const blockCount = async () => (await api('get', `/admin/vehicles/${ids.vehicle}/blocks`)).body.length;
+    const baseline = await blockCount();
+    const before = (await api('get', '/admin/dashboard')).body;
+
+    // Réglages : sans numéro MVola, impossible d'envoyer un devis.
+    const defaults = (await api('get', '/admin/settings').expect(200)).body;
+    expect(defaults.depositPercent).toBe(30);
+    expect((await http().get('/api/public/terms').expect(200)).body.termsFr).toContain('acompte');
+    const sent = (await http().post('/api/reservations').send({ ...booking(), ...dates, customerPhone: phone }).expect(201)).body;
+    const found = (await api('get', `/admin/reservations?q=${sent.reference}`)).body.items[0];
+    const id = found.id;
+    expect(found.termsAcceptedAt).not.toBeNull();
+    expect(found.driverId).toBe(ids.driver); // chauffeur du véhicule par défaut
+    await api('post', `/admin/reservations/${id}/send-quote`).send({}).expect(400);
+    await api('put', '/admin/settings')
+      .send({ mvolaNumber: '034 00 000 00', mvolaName: 'Ndao Test', depositPercent: 30 })
+      .expect(200);
+
+    // Envoi du devis : acompte figé, message avec les coordonnées MVola.
+    const quote = (await api('post', `/admin/reservations/${id}/send-quote`).send({}).expect(200)).body;
+    expect(quote.reservation).toMatchObject({ status: 'DEVIS_ENVOYE', depositEur: 108 });
+    expect(quote.reservation.depositMga).toBe(Math.round(quote.reservation.totalMga * 0.3));
+    const quoteText = decodeURIComponent(quote.url.split('text=')[1]);
+    for (const part of ['034 00 000 00', 'Ndao Test', sent.reference, '30 %']) expect(quoteText).toContain(part);
+    const tracked = (await http().post('/api/reservations/track').send({ reference: sent.reference, phone }).expect(200)).body;
+    expect(tracked.payment.instructions).toEqual({ number: '034 00 000 00', name: 'Ndao Test' });
+    expect(tracked.payment.state).toBe('UNPAID');
+    expect(tracked.canReview).toBe(false);
+
+    // Un paiement partiel n'atteint pas l'acompte : rien n'est bloqué.
+    const deposit = quote.reservation.depositMga;
+    const partial = await api('post', `/admin/reservations/${id}/payments`)
+      .send({ amountMga: 1000, method: 'MVOLA', note: 'essai' })
+      .expect(201);
+    expect(partial.body.reservation.status).toBe('DEVIS_ENVOYE');
+    expect(await blockCount()).toBe(baseline);
+    await api('post', `/admin/reservations/${id}/payments`).send({ amountMga: 0, method: 'MVOLA' }).expect(400);
+    await api('post', `/admin/reservations/${id}/payments`).send({ amountMga: 5, method: 'BITCOIN' }).expect(400);
+
+    // L'acompte complet bloque les dates dès le paiement (sans attendre la confirmation).
+    const paid = await api('post', `/admin/reservations/${id}/payments`)
+      .send({ amountMga: deposit - 1000, method: 'MVOLA', note: 'MP260101.1234' })
+      .expect(201);
+    expect(paid.body.reservation.status).toBe('ACOMPTE_RECU');
+    expect(decodeURIComponent(paid.body.url)).toContain('bien reçu votre paiement');
+    expect(await blockCount()).toBe(baseline + 1);
+    const taken = await http().post('/api/public/quote').send({ ...trip(), ...dates }).expect(200);
+    expect(taken.body.warnings).toContain('VEHICLE_UNAVAILABLE');
+
+    // Une autre demande sur ces dates ne peut plus être payée : le paiement est refusé et non enregistré.
+    const rival = (
+      await http().post('/api/reservations').send({ ...booking(), ...dates, customerPhone: '+33 6 55 55 55 55' }).expect(201)
+    ).body;
+    const rivalId = (await api('get', `/admin/reservations?q=${rival.reference}`)).body.items[0].id;
+    await api('put', '/admin/settings').send({ depositPercent: 30 }).expect(200);
+    await api('post', `/admin/reservations/${rivalId}/payments`).send({ amountMga: 10_000_000, method: 'MVOLA' }).expect(409);
+    const rivalAfter = (await api('get', `/admin/reservations/${rivalId}`)).body;
+    expect(rivalAfter).toMatchObject({ status: 'EN_ATTENTE_WHATSAPP', payments: [] });
+    await api('delete', `/admin/reservations/${rivalId}`).expect(204);
+
+    // Chauffeur : fiche de mission, et refus s'il est déjà pris par un dossier payé.
+    const mission = (await api('get', `/admin/reservations/${id}/driver-whatsapp`).expect(200)).body.url;
+    expect(mission).toContain('https://wa.me/261340000000?text=');
+    expect(decodeURIComponent(mission)).toContain('nouvelle mission');
+    const other = await api('post', '/admin/drivers').send({ fullName: 'Njaka Test', phone: '+261 32 00 000 00', languages: ['FR'] }).expect(201);
+    await api('put', `/admin/reservations/${id}/driver`).send({ driverId: other.body.id }).expect(200);
+    const twin = await created('/admin/reservations', { ...trip(), ...dates, vehicleId: null, customerName: 'Marc', customerPhone: '+261330000000' });
+    await api('put', `/admin/reservations/${twin.id}/driver`).send({ driverId: other.body.id }).expect(409);
+    await api('put', `/admin/reservations/${twin.id}/driver`).send({ driverId: ids.driver }).expect(200);
+    await api('put', `/admin/reservations/${twin.id}/driver`).send({ driverId: null }).expect(200);
+    await api('delete', `/admin/reservations/${twin.id}`).expect(204);
+    await api('delete', `/admin/drivers/${other.body.id}`).expect(204);
+
+    // Calendrier : le dossier apparaît sur son véhicule et son chauffeur.
+    const calendar = (await api('get', '/admin/calendar?from=2027-09-01&to=2027-09-30').expect(200)).body;
+    const row = calendar.vehicles.find((v: { id: number }) => v.id === ids.vehicle);
+    expect(row.items).toEqual(expect.arrayContaining([expect.objectContaining({ reference: sent.reference, kind: 'RESERVATION' })]));
+    await api('get', '/admin/calendar?from=2027-01-01&to=2027-12-31').expect(400);
+
+    // Corriger une erreur de saisie : sans acompte suffisant, les dates sont libérées.
+    const pid = (await api('get', `/admin/reservations/${id}`)).body.payments[1].id;
+    const reverted = (await api('delete', `/admin/reservations/${id}/payments/${pid}`).expect(200)).body;
+    expect(reverted.status).toBe('DEVIS_ENVOYE');
+    expect(await blockCount()).toBe(baseline);
+    await api('post', `/admin/reservations/${id}/payments`).send({ amountMga: deposit - 1000, method: 'ORANGE_MONEY' }).expect(201);
+
+    // Confirmation puis solde : le dossier est entièrement réglé.
+    await api('post', `/admin/reservations/${id}/confirm`).expect(200);
+    const total = (await api('get', `/admin/reservations/${id}`)).body.totalMga;
+    const settled = (await api('post', `/admin/reservations/${id}/payments`).send({ amountMga: total - deposit, method: 'ESPECES' }).expect(201)).body;
+    expect(settled.reservation.status).toBe('CONFIRMEE');
+    expect(decodeURIComponent(settled.url)).toContain('entièrement réglée');
+    const after = (await http().post('/api/reservations/track').send({ reference: sent.reference, phone }).expect(200)).body;
+    expect(after.payment).toMatchObject({ state: 'PAID', balanceMga: 0, instructions: null });
+    const stats = (await api('get', '/admin/dashboard').expect(200)).body;
+    // Dossier entièrement payé : rien de plus à encaisser que ce qui l'était avant lui.
+    expect(stats).toMatchObject({ collectedMga: before.collectedMga + total, dueMga: before.dueMga });
+
+    // Reçu PDF : administrateur, ou client avec référence + numéro.
+    const pdf = await api('get', `/admin/reservations/${id}/receipt`).buffer(true).parse((res, done) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => done(null, Buffer.concat(chunks)));
+    }).expect(200);
+    expect(pdf.headers['content-type']).toContain('application/pdf');
+    expect((pdf.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
+    await http().post('/api/reservations/receipt').send({ reference: sent.reference, phone: '+33 6 00 00 00 99' }).expect(404);
+    await http().post('/api/reservations/receipt').send({ reference: sent.reference, phone }).expect(200);
+
+    // Avis : seulement après le voyage, une fois par client, publié après modération.
+    const review = { reference: sent.reference, phone, rating: 5, comment: 'Voyage magnifique' };
+    await http().post('/api/reservations/review').send(review).expect(409);
+    await app.get(DataSource).query('UPDATE reservations SET "startDate" = $2, "endDate" = $3 WHERE id = $1', [id, '2026-01-01', '2026-01-03']);
+    expect((await http().post('/api/reservations/track').send({ reference: sent.reference, phone })).body.canReview).toBe(true);
+    await http().post('/api/reservations/review').send({ ...review, rating: 9 }).expect(400);
+    await http().post('/api/reservations/review').send(review).expect(201);
+    await http().post('/api/reservations/review').send(review).expect(409);
+    expect((await http().get('/api/public/reviews').expect(200)).body.count).toBe(0);
+    const pending = (await api('get', '/admin/reviews?isPublished=false').expect(200)).body.items;
+    expect(pending[0]).toMatchObject({ displayName: 'Claire T.', rating: 5 });
+    await api('patch', `/admin/reviews/${pending[0].id}`).send({ isPublished: true }).expect(200);
+    expect((await http().get('/api/public/reviews').expect(200)).body).toMatchObject({ count: 1, average: 5 });
+    expect(JSON.stringify((await http().get('/api/public/reviews')).body)).not.toContain('+33');
+    await api('delete', `/admin/reservations/${id}`).expect(204);
+    expect((await http().get('/api/public/reviews').expect(200)).body.count).toBe(0);
   });
 
   it('permet la saisie manuelle, le prix négocié et la suppression', async () => {

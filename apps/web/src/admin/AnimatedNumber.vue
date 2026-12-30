@@ -2,7 +2,7 @@
 /** Compte jusqu'à la valeur (affichage direct si l'utilisateur réduit les animations). */
 import { onBeforeUnmount, ref, watch } from 'vue';
 
-const props = defineProps<{ value?: number }>();
+const props = defineProps<{ value?: number; money?: boolean }>();
 const shown = ref<number | null>(null);
 let frame = 0;
 
@@ -29,4 +29,4 @@ watch(
 onBeforeUnmount(() => cancelAnimationFrame(frame));
 </script>
 
-<template>{{ shown ?? '…' }}</template>
+<template>{{ shown === null ? '…' : money ? `${shown.toLocaleString('fr-FR')} Ar` : shown }}</template>

@@ -2,6 +2,7 @@
 import {
   ArrowRight,
   ArrowUpRight,
+  Banknote,
   CalendarCheck,
   CalendarPlus,
   CarFront,
@@ -75,6 +76,14 @@ const pipeline = computed(() => {
       <strong><AnimatedNumber :value="data?.[k.key]" /></strong>
       <span class="muted">{{ t(`admin.kpi.${k.label}`) }}</span>
     </RouterLink>
+  </div>
+
+  <div class="kpis money">
+    <div v-for="(k, i) in [{ key: 'collectedMga', label: 'collected', tone: 'ok' }, { key: 'dueMga', label: 'due', tone: 'warn' }]" :key="k.key" class="card kpi" :style="{ '--i': i + 4 }">
+      <span class="kpi-icon" :class="k.tone"><Banknote :size="24" aria-hidden="true" /></span>
+      <strong class="amount"><AnimatedNumber :value="data?.[k.key]" money /></strong>
+      <span class="muted">{{ t(`admin.kpi.${k.label}`) }}</span>
+    </div>
   </div>
 
   <div class="dash-grid">

@@ -19,6 +19,7 @@ export const router = createRouter({
         { path: 'carte', component: () => import('./public/MapPage.vue') },
         { path: 'suivi', component: () => import('./public/TrackView.vue') },
         { path: 'devis', component: () => import('./public/PlanView.vue') },
+        { path: 'conditions', component: () => import('./public/TermsView.vue') },
       ],
     },
     { path: '/admin/login', component: () => import('./admin/LoginView.vue') },
@@ -29,6 +30,9 @@ export const router = createRouter({
       children: [
         { path: '', component: () => import('./admin/DashboardView.vue') },
         { path: 'reservations', component: () => import('./admin/ReservationsView.vue') },
+        { path: 'calendar', component: () => import('./admin/CalendarView.vue') },
+        { path: 'reviews', component: () => import('./admin/ReviewsView.vue') },
+        { path: 'settings', component: () => import('./admin/SettingsView.vue') },
         { path: ':resource', component: () => import('./admin/CrudPage.vue'), props: true },
       ],
     },

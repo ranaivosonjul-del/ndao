@@ -1,6 +1,7 @@
 /** API du site touriste (sans compte). Les fiches sont mises en cache dans Redis. */
 import {
   Body,
+  ConflictException,
   Controller,
   Get,
   HttpCode,
@@ -8,20 +9,25 @@ import {
   Param,
   Post,
   Query,
+  StreamableFile,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Equals, IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { Equals, IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import { Repository } from 'typeorm';
 import { AvailabilityService } from '../booking/availability.service';
 import { CircuitsSummaryService } from '../booking/circuit-summary.service';
 import { QuoteService, TripDto } from '../booking/quote.service';
 import { ReservationsService } from '../booking/reservations.service';
 import { RouteService } from '../booking/route.service';
+import { balanceMga, paidMga, paymentState } from '../booking/payments';
+import { renderReceipt } from '../booking/receipt';
+import { SettingsService } from '../booking/settings.service';
 import { reservationMessage, whatsappLink } from '../booking/whatsapp';
 import { CacheService } from '../common/cache';
 import { today } from '../common/dates';
-import { ReservationSource, ResourceStatus } from '../common/enums';
+import { ReservationSource, ReservationStatus, ResourceStatus } from '../common/enums';
 import { Int, Name, Text, Trim } from '../common/validators';
 import { env } from '../config/env';
 import {
@@ -30,6 +36,7 @@ import {
   City,
   Driver,
   Reservation,
+  Review,
   ServiceOption,
   Vehicle,
 } from '../database/entities';
@@ -46,6 +53,8 @@ class BookingDto extends TripDto {
   customerPhone: string;
   @IsOptional() @IsIn(['fr', 'en']) locale?: string;
   @IsOptional() @Text(500) message?: string;
+  /** Le client doit accepter les conditions de vente pour envoyer sa demande. */
+  @IsBoolean() @Equals(true, { message: 'Vous devez accepter les conditions de vente' }) acceptTerms: boolean;
   /** Champ piège anti-robots : doit rester vide. */
   @IsOptional() @Equals('') website?: string;
 }
@@ -55,6 +64,17 @@ class TrackDto {
   @Trim() @IsString() @Matches(/^\+?[0-9 ().-]{7,25}$/, { message: 'Numéro de téléphone invalide' })
   phone: string;
 }
+
+class ReviewDto extends TrackDto {
+  @Type(() => Number) @IsInt() @Min(1) @Max(5) rating: number;
+  @IsOptional() @Trim() @IsString() @MaxLength(1000) comment?: string;
+}
+
+/** Prénom et initiale du nom : « Rindra Rakoto » → « Rindra R. ». */
+const displayName = (full: string) => {
+  const [first, ...rest] = full.trim().split(/\s+/);
+  return rest.length ? `${first} ${rest[0][0].toUpperCase()}.` : first;
+};
 
 /** Chiffres seuls, sans le préfixe international « 00 » : « +33 6… » et « 00336… » se valent. */
 const digits = (phone: string) => phone.replace(/\D/g, '').replace(/^00/, '');
@@ -105,6 +125,8 @@ export class PublicController {
     @InjectRepository(Vehicle) private readonly vehicles: Repository<Vehicle>,
     @InjectRepository(City) private readonly cities: Repository<City>,
     @InjectRepository(ServiceOption) private readonly options: Repository<ServiceOption>,
+    @InjectRepository(Review) private readonly reviews: Repository<Review>,
+    private readonly settings: SettingsService,
     private readonly cache: CacheService,
     private readonly summaries: CircuitsSummaryService,
     private readonly routes: RouteService,
@@ -113,8 +135,37 @@ export class PublicController {
   ) {}
 
   @Get('config')
-  config() {
-    return { whatsappNumber: env.whatsappNumber };
+  async config() {
+    return { whatsappNumber: env.whatsappNumber, depositPercent: (await this.settings.get()).depositPercent };
+  }
+
+  /** Conditions de vente, affichées avant l'envoi d'une demande. */
+  @Get('terms')
+  async terms() {
+    const { termsFr, termsEn, depositPercent } = await this.settings.get();
+    return { termsFr, termsEn, depositPercent };
+  }
+
+  /** Avis publiés (modérés par l'administrateur) et note moyenne. */
+  @Get('reviews')
+  listReviews() {
+    return this.cache.wrap('reviews', async () => {
+      const published = await this.reviews.find({ where: { isPublished: true }, order: { createdAt: 'DESC' } });
+      const count = published.length;
+      return {
+        count,
+        average: count ? Math.round((published.reduce((sum, r) => sum + r.rating, 0) / count) * 10) / 10 : 0,
+        items: published.slice(0, 12).map((r) => ({
+          id: r.id,
+          displayName: r.displayName,
+          rating: r.rating,
+          comment: r.comment,
+          tripLabel: r.tripLabel,
+          locale: r.locale,
+          createdAt: r.createdAt,
+        })),
+      };
+    });
   }
 
   @Get('cities')
@@ -250,9 +301,19 @@ export class PublicController {
 export class BookingController {
   constructor(
     @InjectRepository(Reservation) private readonly reservations: Repository<Reservation>,
+    @InjectRepository(Review) private readonly reviews: Repository<Review>,
     private readonly service: ReservationsService,
-    private readonly cache: CacheService,
+    private readonly settings: SettingsService,
   ) {}
+
+  /** La référence et le numéro doivent correspondre ; même erreur dans les deux cas. */
+  private async find({ reference, phone }: TrackDto) {
+    const r = await this.reservations.findOneBy({ reference: reference.toUpperCase() });
+    if (!r || digits(r.customerPhone) !== digits(phone)) {
+      throw new NotFoundException('Aucune réservation ne correspond à cette référence et à ce numéro');
+    }
+    return r;
+  }
 
   /**
    * Suivi sans compte : la référence et le numéro doivent correspondre.
@@ -261,12 +322,10 @@ export class BookingController {
   @Post('track')
   @HttpCode(200)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  async track(@Body() { reference, phone }: TrackDto) {
-    const r = await this.reservations.findOneBy({ reference: reference.toUpperCase() });
-    // Même réponse dans les deux cas, pour ne pas révéler qu'une référence existe.
-    if (!r || digits(r.customerPhone) !== digits(phone)) {
-      throw new NotFoundException('Aucune réservation ne correspond à cette référence et à ce numéro');
-    }
+  async track(@Body() dto: TrackDto) {
+    const r = await this.find(dto);
+    const settings = await this.settings.get();
+    const review = await this.reviews.findOneBy({ reservationId: r.id });
     // Ni nom, ni téléphone, ni notes internes : uniquement ce qui concerne le voyage.
     return {
       reference: r.reference,
@@ -280,18 +339,77 @@ export class BookingController {
       totalEur: r.totalEur,
       totalMga: r.totalMga,
       createdAt: r.createdAt,
+      payment: {
+        state: paymentState(r),
+        depositMga: r.depositMga,
+        depositEur: r.depositEur,
+        paidMga: paidMga(r),
+        balanceMga: balanceMga(r),
+        payments: r.payments.map(({ kind, amountMga, method, receivedAt }) => ({ kind, amountMga, method, receivedAt })),
+        // Coordonnées MVola : seulement une fois le devis envoyé, pour ce client uniquement.
+        instructions:
+          r.status === ReservationStatus.QUOTE_SENT && settings.mvolaNumber
+            ? { number: settings.mvolaNumber, name: settings.mvolaName }
+            : null,
+      },
+      // L'avis est possible une fois le voyage terminé (réservation confirmée, dernier jour passé).
+      canReview: r.status === ReservationStatus.CONFIRMED && r.endDate <= today() && !review,
+      reviewed: !!review,
     };
+  }
+
+  /** Reçu PDF, avec la même vérification référence + numéro que le suivi. */
+  @Post('receipt')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async receipt(@Body() dto: TrackDto) {
+    const r = await this.find(dto);
+    const pdf = await renderReceipt(r, {
+      settings: await this.settings.get(),
+      whatsappNumber: env.whatsappNumber,
+      siteUrl: env.siteUrl,
+      today: today(),
+    });
+    return new StreamableFile(pdf, { type: 'application/pdf', disposition: `inline; filename="${r.reference}.pdf"` });
+  }
+
+  /** Avis d'un client sur son voyage terminé ; publié seulement après validation de l'administrateur. */
+  @Post('review')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async review(@Body() dto: ReviewDto) {
+    const r = await this.find(dto);
+    if (r.status !== ReservationStatus.CONFIRMED || r.endDate > today()) {
+      throw new ConflictException('Vous pourrez donner votre avis une fois votre voyage terminé.');
+    }
+    if (await this.reviews.existsBy({ reservationId: r.id })) {
+      throw new ConflictException('Vous avez déjà donné votre avis. Merci !');
+    }
+    await this.reviews.save(
+      this.reviews.create({
+        reservationId: r.id,
+        rating: dto.rating,
+        comment: dto.comment ?? '',
+        displayName: displayName(r.customerName),
+        tripLabel: r.tripLabel.slice(0, 300),
+        locale: r.locale,
+      }),
+    );
+    return { ok: true };
   }
 
   /** Enregistre la demande puis renvoie le lien WhatsApp pré-rempli. */
   @Post()
   @Throttle({ default: { limit: 6, ttl: 60_000 } })
   async create(@Body() dto: BookingDto) {
-    const { customerName, customerPhone, locale, message, website: _, ...trip } = dto;
+    const { customerName, customerPhone, locale, message, acceptTerms: _terms, website: _, ...trip } = dto;
     // Double clic ou renvoi du formulaire : on renvoie la demande existante au lieu d'en créer une seconde.
     const saved =
       (await this.service.findRecentDuplicate(trip, customerPhone)) ??
-      (await this.service.create(trip, { customerName, customerPhone, locale, message }, ReservationSource.WEBSITE));
+      (await this.service.create(
+        trip,
+        { customerName, customerPhone, locale, message, termsAcceptedAt: new Date() },
+        ReservationSource.WEBSITE,
+      ));
     return {
       reference: saved.reference,
       status: saved.status,

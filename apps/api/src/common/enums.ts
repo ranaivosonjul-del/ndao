@@ -70,3 +70,15 @@ export enum BlockReason {
   MANUAL = 'MANUEL',
   MAINTENANCE = 'MAINTENANCE',
 }
+
+export enum PaymentMethod {
+  MVOLA = 'MVOLA',
+  ORANGE_MONEY = 'ORANGE_MONEY',
+  AIRTEL_MONEY = 'AIRTEL_MONEY',
+  TRANSFER = 'VIREMENT',
+  CASH = 'ESPECES',
+  OTHER = 'AUTRE',
+}
+
+/** Statuts qui bloquent véhicule et chambres : le client a payé son acompte ou la réservation est confirmée. */
+export const BLOCKING_STATUSES = [ReservationStatus.DEPOSIT_RECEIVED, ReservationStatus.CONFIRMED];

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import {
   ArrowRight, Banknote, Calculator, CalendarDays, Car, Compass, Flag, Landmark, MapPin, MessageCircle,
-  Route, Search, ShieldCheck, Smartphone, Users, Wallet,
+  Route, Search, ShieldCheck, Smartphone, Star, Users, Wallet,
 } from '@lucide/vue';
 import { reactive } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { api } from '../api';
 import { isoDay, useAsync } from '../utils';
+import Stars from '../components/Stars.vue';
 import Cards from './Cards.vue';
 import { vReveal } from './reveal';
 
@@ -15,12 +16,19 @@ const { t } = useI18n();
 const router = useRouter();
 const { data: cities } = useAsync(() => api.get('/public/cities'));
 const { data: circuits } = useAsync(() => api.get('/public/circuits'));
+const { data: reviews } = useAsync(() => api.get<{ count: number; average: number; items: any[] }>('/public/reviews'));
 const form = reactive({ from: '', to: '', start: isoDay(14), end: isoDay(19), pax: 2 });
 
 const perks = [
   { key: 'driver', icon: Car },
   { key: 'whatsapp', icon: MessageCircle },
   { key: 'noPayment', icon: Wallet },
+];
+const pills = [
+  { to: '/circuits', key: 'circuits' },
+  { to: '/hebergements', key: 'stays' },
+  { to: '/transports', key: 'vehicles' },
+  { to: '/carte', key: 'map' },
 ];
 const steps = [Compass, Calculator, MessageCircle];
 const payments = [
@@ -37,21 +45,22 @@ function search() {
 
 <template>
   <section class="hero">
-    <span class="sun" aria-hidden="true" />
-    <svg class="scenery" viewBox="0 0 1440 220" preserveAspectRatio="none" aria-hidden="true">
-      <path class="far" d="M0 150 180 60 330 140 560 20 800 150 990 70 1180 160 1320 90 1440 140V220H0Z" />
-      <path class="near" d="M0 190 250 120 470 190 720 110 980 195 1210 130 1440 185V220H0Z" />
-    </svg>
-    <span class="drive" aria-hidden="true"><Car :size="30" /></span>
-    <div class="container">
+    <div class="container hero-body">
       <p class="eyebrow"><MapPin :size="15" aria-hidden="true" />{{ t('home.eyebrow') }}</p>
-      <h1>{{ t('home.title') }}</h1>
-      <p>{{ t('home.lead') }}</p>
+      <h1>{{ t('home.titleLead') }} <strong>{{ t('home.titleStrong') }}</strong></h1>
+      <p class="lead">{{ t('home.lead') }}</p>
+      <RouterLink to="/devis" class="btn gold big">{{ t('home.cta') }}</RouterLink>
+      <ul class="pills" :aria-label="t('home.explore')">
+        <li v-for="p in pills" :key="p.to"><RouterLink :to="p.to">{{ t(`nav.${p.key}`) }}</RouterLink></li>
+      </ul>
+    </div>
+    <div class="container hero-foot">
       <ul class="perks">
         <li v-for="perk in perks" :key="perk.key">
           <component :is="perk.icon" :size="17" aria-hidden="true" />{{ t(`home.perks.${perk.key}`) }}
         </li>
       </ul>
+      <p class="signature" aria-hidden="true">{{ t('home.signature') }}</p>
     </div>
   </section>
 
@@ -94,6 +103,23 @@ function search() {
         <RouterLink to="/circuits" class="arrow-link">{{ t('home.seeAll') }}<ArrowRight :size="17" aria-hidden="true" /></RouterLink>
       </div>
       <Cards kind="circuits" :items="circuits?.slice(0, 3) ?? []" />
+    </div>
+  </section>
+
+  <section v-if="reviews?.count" class="section">
+    <div class="container">
+      <h2 class="section-title"><Star :size="24" aria-hidden="true" />{{ t('home.reviews.title') }}</h2>
+      <p class="rating-line">
+        <Stars :value="Math.round(reviews.average)" :size="20" />
+        {{ t('home.reviews.average', { avg: reviews.average, n: reviews.count }, reviews.count) }}
+      </p>
+      <div class="grid">
+        <figure v-for="(r, i) in reviews.items.slice(0, 6)" :key="r.id" v-reveal="i" class="card pad review">
+          <Stars :value="r.rating" />
+          <blockquote v-if="r.comment">{{ r.comment }}</blockquote>
+          <figcaption><strong>{{ r.displayName }}</strong><span v-if="r.tripLabel" class="muted small"> · {{ r.tripLabel }}</span></figcaption>
+        </figure>
+      </div>
     </div>
   </section>
 
