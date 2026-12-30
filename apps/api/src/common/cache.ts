@@ -17,7 +17,7 @@ const VERSION_KEY = 'nv:public:version';
 /**
  * Cache des fiches publiques. Les clés sont préfixées par un numéro de version :
  * l'invalidation est un simple INCR, atomique et sans course avec les lectures en cours.
- * Si Redis est indisponible, l'API continue de répondre depuis MySQL.
+ * Si Redis est indisponible, l'API continue de répondre depuis PostgreSQL.
  */
 @Injectable()
 export class CacheService implements OnModuleDestroy {

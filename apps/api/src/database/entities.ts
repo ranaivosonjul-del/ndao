@@ -36,10 +36,10 @@ abstract class Base {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 
-  @UpdateDateColumn()
+  @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
 }
 
@@ -52,7 +52,7 @@ export class Admin extends Base {
   @Column({ default: true }) isActive: boolean;
   /** Incrémenté pour révoquer les jetons existants (mot de passe changé, désactivation). */
   @Column({ default: 0 }) tokenVersion: number;
-  @Column({ type: 'datetime', nullable: true }) lastLoginAt: Date | null;
+  @Column({ type: 'timestamptz', nullable: true }) lastLoginAt: Date | null;
 }
 
 @Entity('cities')
@@ -254,7 +254,7 @@ export class Reservation extends Base {
   @Column({ type: 'enum', enum: ReservationStatus, default: ReservationStatus.PENDING_WHATSAPP })
   status: ReservationStatus;
   @Column({ type: 'enum', enum: ReservationSource, default: ReservationSource.WEBSITE }) source: ReservationSource;
-  @Column({ type: 'datetime', nullable: true }) confirmedAt: Date | null;
+  @Column({ type: 'timestamptz', nullable: true }) confirmedAt: Date | null;
 }
 
 /** Période indisponible (bornes incluses). */

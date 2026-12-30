@@ -64,7 +64,7 @@ export class DriversController {
   @Get()
   list(@Query() query: DriverQuery) {
     const qb = this.drivers.createQueryBuilder('d').orderBy('d.fullName');
-    if (query.language) qb.andWhere('JSON_CONTAINS(d.languages, :language)', { language: `"${query.language}"` });
+    if (query.language) qb.andWhere('d.languages::jsonb @> CAST(:language AS jsonb)', { language: JSON.stringify([query.language]) });
     if (query.isAvailable) qb.andWhere('d.isAvailable = :available', { available: query.isAvailable === 'true' });
     if (query.isActive) qb.andWhere('d.isActive = :active', { active: query.isActive === 'true' });
     return paginate(qb, query, ['d.fullName', 'd.phone']);

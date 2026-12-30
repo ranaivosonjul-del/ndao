@@ -31,7 +31,7 @@ export async function paginate<T extends ObjectLiteral>(
     const term = `%${query.q.trim().replace(/[\\%_]/g, '\\$&')}%`;
     qb.andWhere(
       new Brackets((where) => {
-        for (const column of searchColumns) where.orWhere(`${column} LIKE :term`, { term });
+        for (const column of searchColumns) where.orWhere(`${column} ILIKE :term`, { term });
       }),
     );
   }

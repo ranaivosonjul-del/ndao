@@ -262,7 +262,7 @@ export class BookingController {
   @HttpCode(200)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   async track(@Body() { reference, phone }: TrackDto) {
-    const r = await this.reservations.findOneBy({ reference });
+    const r = await this.reservations.findOneBy({ reference: reference.toUpperCase() });
     // Même réponse dans les deux cas, pour ne pas révéler qu'une référence existe.
     if (!r || digits(r.customerPhone) !== digits(phone)) {
       throw new NotFoundException('Aucune réservation ne correspond à cette référence et à ce numéro');

@@ -5,17 +5,14 @@ import { env } from '../config/env';
 import { entities } from './entities';
 
 export const dataSourceOptions = (): DataSourceOptions => ({
-  type: 'mysql',
+  type: 'postgres',
   host: env.db.host,
   port: env.db.port,
   database: env.db.database,
   username: env.db.username,
   password: env.db.password,
-  charset: 'utf8mb4_unicode_ci',
-  timezone: 'Z',
-  // Sans TLS, l'échange de clé MySQL 8 n'est toléré que sur la boucle locale.
-  ...(env.db.ssl ? { ssl: {} } : {}),
-  extra: { allowPublicKeyRetrieval: ['127.0.0.1', 'localhost'].includes(env.db.host) },
+  // DB_SSL=1 : connexion chiffrée (comme sslmode=require), exigée par la plupart des bases hébergées.
+  ...(env.db.ssl ? { ssl: { rejectUnauthorized: false } } : {}),
   entities,
   migrations: [join(__dirname, 'migrations', '*.{ts,js}')],
   synchronize: false,

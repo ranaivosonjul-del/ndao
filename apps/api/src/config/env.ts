@@ -38,7 +38,7 @@ export const env = {
   get db() {
     return {
       host: process.env.DB_HOST ?? '127.0.0.1',
-      port: Number(process.env.DB_PORT ?? 3308),
+      port: Number(process.env.DB_PORT ?? 5434),
       database: process.env.DB_NAME ?? 'ndao_voyage',
       username: process.env.DB_USER ?? 'ndao',
       password: required('DB_PASSWORD'),

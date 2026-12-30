@@ -5,7 +5,7 @@ distances entre villes, et réservation via WhatsApp (sans paiement en ligne).
 
 | Partie | Technologies |
 | --- | --- |
-| `apps/api` | NestJS 11, TypeORM 0.3, MySQL 8, Redis 7, JWT |
+| `apps/api` | NestJS 11, TypeORM 0.3, PostgreSQL 16, Redis 7, JWT |
 | `apps/web` | Vue 3, vue-router, vue-i18n (FR/EN), Leaflet + OpenStreetMap |
 
 ## Démarrer
@@ -15,7 +15,7 @@ Prérequis : Node 20 ou plus, Docker Desktop.
 ```bash
 npm install
 cp .env.example .env      # puis remplacer les valeurs « change-me »
-npm run setup             # conteneurs MySQL + Redis, migrations, données de démonstration
+npm run setup             # conteneurs PostgreSQL + Redis, migrations, données de démonstration
 npm run dev               # API sur :3000, site sur :5173
 ```
 
@@ -23,7 +23,7 @@ npm run dev               # API sur :3000, site sur :5173
 - Site touriste : <http://localhost:5173>
 - Back-office : <http://localhost:5173/admin> (identifiants `ADMIN_EMAIL` / `ADMIN_PASSWORD` du `.env`)
 
-MySQL écoute sur le port **3308** et Redis sur le **6381**, pour ne pas gêner d'autres projets.
+PostgreSQL écoute sur le port **5434** et Redis sur le **6381**, pour ne pas gêner d'autres projets.
 
 ## Commandes
 
@@ -60,7 +60,7 @@ les dates. Une double réservation est refusée. Annuler, supprimer ou changer l
 chemin est calculé sur ce réseau. OSRM ne sert qu'à dessiner le tracé sur la carte.
 
 **Cache** : les fiches publiques sont mises en cache dans Redis. Toute écriture dans le back-office
-invalide ce cache. Si Redis est arrêté, le site continue de fonctionner depuis MySQL.
+invalide ce cache. Si Redis est arrêté, le site continue de fonctionner depuis PostgreSQL.
 
 **Administrateurs** : seul un `SUPER_ADMIN` gère les comptes.
 
@@ -79,7 +79,7 @@ invalide ce cache. Si Redis est arrêté, le site continue de fonctionner depuis
 3. Définir `NODE_ENV=production`, `CORS_ORIGIN`, `TRUST_PROXY=1` et des secrets propres au serveur.
 4. Servir `apps/web/dist` par un serveur web (Nginx, Caddy…) en HTTPS qui renvoie `index.html` pour les
    routes inconnues et relaie `/api` et `/uploads` vers l'API (`npm run start -w apps/api`).
-5. Sauvegarder la base MySQL et le dossier `apps/api/uploads`.
+5. Sauvegarder la base PostgreSQL et le dossier `apps/api/uploads`.
 6. Les tuiles `tile.openstreetmap.org` et le serveur OSRM public sont soumis à des règles d'usage
    modéré : en cas de trafic important, passer à un fournisseur de tuiles ou à une instance dédiée.
 7. Prévoir une page de confidentialité : les demandes contiennent le nom et le numéro des clients.
