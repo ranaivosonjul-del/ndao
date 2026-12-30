@@ -17,7 +17,8 @@
     "test": "npm run test -w apps/api",
     "test:e2e": "npm run test:e2e -w apps/api",
     "start": "npm run migration:run:prod -w apps/api && npm run start -w apps/api",
-    "db:seed:prod": "npm run seed:prod -w apps/api"
+    "db:seed:prod": "npm run seed:prod -w apps/api",
+    "dev:local": "node scripts/dev-local.js"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"
