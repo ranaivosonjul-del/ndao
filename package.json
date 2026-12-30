@@ -1,0 +1,25 @@
+{
+  "name": "ndao-voyage",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "db:migrate": "npm run migration:run -w apps/api",
+    "db:seed": "npm run seed -w apps/api",
+    "setup": "npm run db:up && npm run db:migrate && npm run db:seed",
+    "dev": "concurrently -n api,web -c cyan,green \"npm run dev -w apps/api\" \"npm run dev -w apps/web\"",
+    "dev:phone": "concurrently -n api,web -c cyan,green \"npm run dev -w apps/api\" \"npm run dev -w apps/web -- --host\"",
+    "build": "npm run build -w apps/api && npm run build -w apps/web",
+    "test": "npm run test -w apps/api",
+    "test:e2e": "npm run test:e2e -w apps/api",
+    "start": "npm run migration:run:prod -w apps/api && npm run start -w apps/api",
+    "db:seed:prod": "npm run seed:prod -w apps/api"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}

@@ -1,0 +1,75 @@
+import { config } from 'dotenv';
+import { resolve } from 'node:path';
+
+// Les scripts npm s'exécutent dans apps/api ; le .env est à la racine du monorepo.
+config({ path: resolve(process.cwd(), '.env'), quiet: true });
+config({ path: resolve(process.cwd(), '../../.env'), quiet: true });
+
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Variable d'environnement manquante : ${name}`);
+  return value;
+}
+
+export const env = {
+  get isProduction() {
+    return process.env.NODE_ENV === 'production';
+  },
+  get apiPort() {
+    // PORT : variable imposée par les hébergeurs de type PaaS.
+    return Number(process.env.API_PORT ?? process.env.PORT ?? 3000);
+  },
+  /** Dossier du site compilé (apps/web/dist) : l'API le sert s'il existe. */
+  get webDist() {
+    return process.env.WEB_DIST ? resolve(process.cwd(), process.env.WEB_DIST) : resolve(__dirname, '../../../web/dist');
+  },
+  get corsOrigins() {
+    return (process.env.CORS_ORIGIN ?? 'http://localhost:5173').split(',').map((s) => s.trim());
+  },
+  get trustProxy() {
+    return Number(process.env.TRUST_PROXY ?? 0);
+  },
+  get db() {
+    return {
+      host: process.env.DB_HOST ?? '127.0.0.1',
+      port: Number(process.env.DB_PORT ?? 3308),
+      database: process.env.DB_NAME ?? 'ndao_voyage',
+      username: process.env.DB_USER ?? 'ndao',
+      password: required('DB_PASSWORD'),
+      ssl: process.env.DB_SSL === '1',
+    };
+  },
+  get redis() {
+    return {
+      host: process.env.REDIS_HOST ?? '127.0.0.1',
+      port: Number(process.env.REDIS_PORT ?? 6381),
+    };
+  },
+  get cacheTtl() {
+    return Number(process.env.CACHE_TTL_SECONDS ?? 600);
+  },
+  get jwtSecret() {
+    const secret = required('JWT_SECRET');
+    if (secret.length < 32) throw new Error('JWT_SECRET doit contenir au moins 32 caractères');
+    return secret;
+  },
+  get jwtExpiresIn() {
+    return process.env.JWT_EXPIRES_IN ?? '8h';
+  },
+  /** Adresse publique du site, pour le lien de suivi envoyé au client (facultatif). */
+  get siteUrl() {
+    return (process.env.SITE_URL ?? '').replace(/\/$/, '');
+  },
+  get whatsappNumber() {
+    return required('WHATSAPP_BUSINESS_NUMBER').replace(/\D/g, '');
+  },
+  get uploadDir() {
+    return resolve(process.cwd(), process.env.UPLOAD_DIR ?? 'uploads');
+  },
+  get osrmUrl() {
+    return (process.env.OSRM_URL ?? '').replace(/\/$/, '');
+  },
+  get throttleDisabled() {
+    return process.env.THROTTLE_DISABLED === '1';
+  },
+};

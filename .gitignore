@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+uploads/
+coverage/
+*.log
+*.tsbuildinfo
+
+# Docker : utilisé uniquement en local pour MySQL/Redis, pas en production
+docker-compose.yml
+docker/

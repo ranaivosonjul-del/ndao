@@ -1,0 +1,239 @@
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { randomInt } from 'node:crypto';
+import { EntityManager, Repository } from 'typeorm';
+import { addDays } from '../common/dates';
+import { BlockReason, ReservationSource, ReservationStatus, ResourceStatus } from '../common/enums';
+import { Accommodation, AvailabilityBlock, Reservation, Vehicle } from '../database/entities';
+import { AvailabilityService } from './availability.service';
+import { Quote, QuoteService, TripDto } from './quote.service';
+
+export interface ReservationData {
+  customerName?: string;
+  customerPhone?: string;
+  customerEmail?: string | null;
+  locale?: string;
+  message?: string | null;
+  adminNotes?: string | null;
+  status?: ReservationStatus;
+  totalEur?: number;
+  totalMga?: number;
+}
+
+const TRIP_KEYS = [
+  'circuitId',
+  'vehicleId',
+  'accommodationId',
+  'departureCityId',
+  'destinationCityId',
+  'startDate',
+  'endDate',
+  'travelers',
+  'includeLodging',
+  'options',
+] as const;
+
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function newReference() {
+  const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, '');
+  const code = Array.from({ length: 4 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
+  return `NV-${stamp}-${code}`;
+}
+
+const tripColumns = (trip: TripDto, quote: Quote, locale: string) => ({
+  circuitId: trip.circuitId ?? null,
+  vehicleId: trip.vehicleId ?? null,
+  accommodationId: trip.circuitId ? null : (trip.accommodationId ?? null),
+  departureCityId: trip.departureCityId ?? null,
+  destinationCityId: trip.destinationCityId ?? null,
+  startDate: quote.startDate,
+  endDate: quote.endDate,
+  travelers: trip.travelers,
+  includeLodging: trip.includeLodging !== false,
+  selectedOptions: (trip.options ?? []).map((o) => ({ id: o.id, quantity: o.quantity ?? 1 })),
+  tripLabel: locale === 'en' ? quote.tripLabelEn : quote.tripLabelFr,
+  vehicleName: quote.vehicleName,
+  stays: quote.stays,
+  priceLines: quote.lines,
+});
+
+@Injectable()
+export class ReservationsService {
+  constructor(
+    @InjectRepository(Reservation) private readonly reservations: Repository<Reservation>,
+    private readonly quotes: QuoteService,
+    private readonly availability: AvailabilityService,
+  ) {}
+
+  async findOne(id: number) {
+    const reservation = await this.reservations.findOne({
+      where: { id },
+      relations: { circuit: true, vehicle: true, accommodation: true, departureCity: true, destinationCity: true },
+    });
+    if (!reservation) throw new NotFoundException('Réservation introuvable');
+    return reservation;
+  }
+
+  async create(trip: TripDto, data: ReservationData, source: ReservationSource) {
+    const fromSite = source === ReservationSource.WEBSITE;
+    const quote = await this.quotes.quote(trip, { publicOnly: fromSite });
+    const locale = data.locale ?? 'fr';
+    const manualPrice = data.totalEur !== undefined || data.totalMga !== undefined;
+    const status = data.status ?? ReservationStatus.PENDING_WHATSAPP;
+
+    return this.reservations.manager.transaction(async (manager) => {
+      let reference = newReference();
+      while (await manager.existsBy(Reservation, { reference })) reference = newReference();
+      const saved = await manager.save(
+        manager.create(Reservation, {
+          ...tripColumns(trip, quote, locale),
+          reference,
+          source,
+          locale,
+          customerName: data.customerName,
+          customerPhone: data.customerPhone,
+          customerEmail: data.customerEmail ?? null,
+          message: data.message ?? null,
+          adminNotes: data.adminNotes ?? null,
+          totalEur: data.totalEur ?? quote.totalEur,
+          totalMga: data.totalMga ?? quote.totalMga,
+          priceOverridden: manualPrice,
+          status,
+          confirmedAt: status === ReservationStatus.CONFIRMED ? new Date() : null,
+        }),
+      );
+      await this.syncBlocks(manager, saved);
+      return saved;
+    });
+  }
+
+  /**
+   * Modifie une réservation. Le prix n'est recalculé que si le voyage change ;
+   * les dates bloquées suivent le statut, dans la même transaction.
+   */
+  async update(id: number, trip: Partial<TripDto>, data: ReservationData & { recalculate?: boolean }) {
+    const current = await this.findOne(id);
+    const tripChanged =
+      data.recalculate ||
+      TRIP_KEYS.some((key) => trip[key] !== undefined && this.differs(current, key, trip[key]));
+    const changes: Partial<Reservation> = {};
+
+    if (tripChanged) {
+      const merged: TripDto = {
+        circuitId: current.circuitId,
+        vehicleId: current.vehicleId,
+        accommodationId: current.accommodationId,
+        departureCityId: current.departureCityId,
+        destinationCityId: current.destinationCityId,
+        startDate: current.startDate,
+        endDate: current.endDate,
+        travelers: current.travelers,
+        includeLodging: current.includeLodging,
+        options: current.selectedOptions,
+        ...trip,
+      };
+      const quote = await this.quotes.quote(merged, { publicOnly: false, excludeReservationId: id });
+      Object.assign(changes, tripColumns(merged, quote, data.locale ?? current.locale), {
+        totalEur: quote.totalEur,
+        totalMga: quote.totalMga,
+        priceOverridden: false,
+      });
+    }
+
+    const { recalculate: _, totalEur, totalMga, ...fields } = data;
+    Object.assign(changes, Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)));
+    // Un prix identique à l'actuel est un simple renvoi du formulaire, pas un prix négocié.
+    if (totalEur !== undefined && totalEur !== current.totalEur) {
+      Object.assign(changes, { totalEur, priceOverridden: true });
+    }
+    if (totalMga !== undefined && totalMga !== current.totalMga) {
+      Object.assign(changes, { totalMga, priceOverridden: true });
+    }
+
+    await this.reservations.manager.transaction(async (manager) => {
+      const locked = await manager.findOne(Reservation, { where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!locked) throw new NotFoundException('Réservation introuvable');
+      const { confirmedAt, status: previousStatus } = locked;
+      Object.assign(locked, changes);
+      locked.confirmedAt = locked.status === ReservationStatus.CONFIRMED ? (confirmedAt ?? new Date()) : null;
+      await manager.save(locked);
+      // Modifier une note ne doit pas revérifier les disponibilités d'une réservation déjà bloquée.
+      if (tripChanged || locked.status !== previousStatus) await this.syncBlocks(manager, locked);
+    });
+    return this.findOne(id);
+  }
+
+  confirm(id: number) {
+    return this.update(id, {}, { status: ReservationStatus.CONFIRMED });
+  }
+
+  async remove(id: number) {
+    // Les blocages liés disparaissent par cascade.
+    await this.reservations.remove(await this.findOne(id));
+  }
+
+  private differs(current: Reservation, key: (typeof TRIP_KEYS)[number], value: unknown) {
+    if (key === 'options') {
+      const normalize = (list: { id: number; quantity?: number }[]) =>
+        JSON.stringify(list.map((o) => [o.id, o.quantity ?? 1]).sort((a, b) => a[0] - b[0]));
+      return normalize(value as []) !== normalize(current.selectedOptions);
+    }
+    // La date de fin d'un circuit est calculée.
+    if (key === 'endDate' && current.circuitId) return false;
+    return (current[key] ?? null) !== (value ?? null);
+  }
+
+  /**
+   * Bloque (ou libère) véhicule et chambres selon le statut. Les lignes concernées sont
+   * verrouillées pour empêcher deux confirmations simultanées sur les mêmes dates.
+   */
+  private async syncBlocks(manager: EntityManager, r: Reservation) {
+    await manager.delete(AvailabilityBlock, { reservationId: r.id });
+    if (r.status !== ReservationStatus.CONFIRMED) return;
+    const blocks = manager.getRepository(AvailabilityBlock);
+
+    if (r.vehicleId) {
+      const vehicle = await manager.findOne(Vehicle, {
+        where: { id: r.vehicleId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!vehicle) throw new ConflictException('Le véhicule de cette réservation n’existe plus');
+      if (vehicle.status === ResourceStatus.MAINTENANCE) {
+        throw new ConflictException(`${vehicle.name} est en maintenance`);
+      }
+      if (!(await this.availability.vehicleIsFree(vehicle.id, r.startDate, r.endDate, r.id, blocks))) {
+        throw new ConflictException(`${vehicle.name} est déjà réservé sur ces dates`);
+      }
+      await blocks.insert({
+        vehicleId: vehicle.id,
+        reservationId: r.id,
+        startDate: r.startDate,
+        endDate: r.endDate,
+        reason: BlockReason.RESERVATION,
+      });
+    }
+
+    // Ordre stable des verrous pour éviter les interblocages.
+    for (const stay of [...r.stays].sort((a, b) => a.accommodationId - b.accommodationId)) {
+      const accommodation = await manager.findOne(Accommodation, {
+        where: { id: stay.accommodationId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!accommodation) throw new ConflictException(`L’hébergement « ${stay.name} » n’existe plus`);
+      const lastNight = addDays(stay.checkOut, -1);
+      const free = await this.availability.freeRooms(accommodation, stay.checkIn, lastNight, undefined, blocks);
+      if (accommodation.status === ResourceStatus.MAINTENANCE || free < stay.rooms) {
+        throw new ConflictException(`${accommodation.name} : pas assez de chambres libres sur ces dates`);
+      }
+      await blocks.insert({
+        accommodationId: accommodation.id,
+        reservationId: r.id,
+        startDate: stay.checkIn,
+        endDate: lastNight,
+        rooms: stay.rooms,
+        reason: BlockReason.RESERVATION,
+      });
+    }
+  }
+}
